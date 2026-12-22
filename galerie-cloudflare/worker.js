@@ -192,7 +192,6 @@ h1,h2,h3{letter-spacing:.01em}
 .pcell.sel{border-color:var(--acc);box-shadow:0 0 0 2px #f6ecd8}
 .pcell img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
 .pch{position:absolute;top:6px;left:6px;z-index:2;background:rgba(255,255,255,.88);border-radius:6px;padding:2px 5px;line-height:1;margin:0}
-.pcat{position:absolute;bottom:6px;left:6px;background:rgba(35,28,22,.72);color:#fff;font-size:.66rem;padding:.1rem .5rem;border-radius:999px;letter-spacing:.04em;line-height:1.5}
 .marquee{position:fixed;border:1.5px dashed var(--acc);background:rgba(201,162,75,.14);z-index:90;pointer-events:none}
 .chip-cat{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:.35rem .85rem;font-size:.78rem;font-weight:700;cursor:pointer}
 .chip-cat:hover{border-color:var(--acc)}
@@ -1095,7 +1094,7 @@ async function adminEvent(id, q) {
   const avisEv = (await DB.prepare(`SELECT r.*, u.email FROM reviews r LEFT JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.id DESC`).bind(id).all()).results;
 
   const code = e.guest_code || rnd(6).toUpperCase();
-  const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}<span class="pcat">${esc(p.categorie || "—")}</span></div>`;
+  const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
   const catList = PHOTO_CATS.slice();
   photos.forEach(p => { const c = p.categorie; if (c && catList.indexOf(c) === -1) catList.push(c); });
   catList.push("");
@@ -1237,7 +1236,7 @@ async function adminEvent(id, q) {
         post('/admin/event/${id}/categorize', { ids: ids.map(Number), cat: cat }).then(function (r) {
           for (var i = 0; i < ids.length; i++) {
             var c = grid.querySelector('[data-id="' + ids[i] + '"]');
-            if (c) { c.dataset.cat = cat; c.querySelector('.pcat').textContent = cat || '—'; }
+            if (c) { c.dataset.cat = cat || ''; }
           }
           toast(r.n + ' photo(s) classée(s) « ' + (cat || 'sans catégorie') + ' »');
         }).catch(function (e) { toast(e.message); });
