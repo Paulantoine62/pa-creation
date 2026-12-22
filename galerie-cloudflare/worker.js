@@ -83,6 +83,7 @@ let dbReady = false;
 async function ensureDb(env) {
   if (dbReady) return;
   await env.DB.batch(INIT_SQL.map(sql => env.DB.prepare(sql)));
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN welcome TEXT`).run(); } catch { } // colonne deja presente
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
@@ -120,7 +121,7 @@ function layout(title, body, opts = {}) {
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/png" href="https://www.pacreation.fr/assets/img/logo-diaphragme.png">
 <style>
-:root{--bg:#faf6f0;--ink:#26221e;--muted:#6f675e;--acc:#c08b5c;--acc2:#a8764a;--line:#e5dccf;--card:#fff;--blue:#3d6a8f;--r:12px;--sh:0 8px 24px rgba(38,34,30,.08)}
+:root{--bg:#faf6f0;--ink:#231c16;--muted:#6f675e;--acc:#c9a24b;--acc2:#a9843c;--line:#e5dccf;--card:#fff;--blue:#3d6a8f;--r:12px;--sh:0 8px 24px rgba(38,34,30,.08)}
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55;font-size:15.5px}
 a{color:var(--acc2)}h1,h2,h3{font-family:Georgia,serif;margin:.2em 0 .5em}
 .wrap{max-width:1200px;margin:0 auto;padding:0 1rem}
@@ -129,10 +130,24 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 .brand{display:flex;gap:.6rem;align-items:center;font-family:Georgia,serif;font-weight:700;font-size:1.1rem;color:var(--ink);text-decoration:none}
 .brand img{width:36px;height:36px;border-radius:50%}
 .spacer{flex:1}
-.btn{display:inline-block;border:0;cursor:pointer;font:inherit;font-weight:600;padding:.55rem 1.1rem;border-radius:999px;background:var(--acc);color:#fff;text-decoration:none}
-.btn:hover{background:var(--acc2)}
-.btn.ghost{background:transparent;border:2px solid var(--ink);color:var(--ink)}
-.btn.small{padding:.35rem .8rem;font-size:.85rem}
+.btn{display:inline-block;border:0;cursor:pointer;font:inherit;font-weight:700;padding:.6rem 1.15rem;border-radius:4px;background:var(--acc);color:#fff;text-decoration:none;text-transform:uppercase;letter-spacing:.12em;font-size:.8rem;transition:.2s}
+.btn:hover{background:var(--ink)}
+.btn.ghost{background:transparent;border:1.5px solid var(--ink);color:var(--ink)}
+.btn.ghost:hover{background:var(--ink);color:#fff}
+.btn.small{padding:.38rem .75rem;font-size:.72rem}
+.badge{text-transform:uppercase;letter-spacing:.08em;font-size:.7rem}
+h1,h2,h3{letter-spacing:.01em}
+.welcome{border-left:3px solid var(--acc);background:#fbf7ef;padding:.9rem 1.1rem;border-radius:0 10px 10px 0;font-style:italic;color:#4a4238;margin:0 0 1.1rem}
+#lb{position:fixed;inset:0;background:rgba(20,16,12,.95);z-index:60;display:none;align-items:center;justify-content:center}
+#lb.on{display:flex}
+#lb img{max-width:92vw;max-height:84vh;border-radius:4px;box-shadow:0 20px 60px rgba(0,0,0,.55)}
+#lb .navig{position:absolute;top:50%;transform:translateY(-50%);border:0;background:rgba(255,255,255,.12);color:#fff;font-size:1.9rem;width:50px;height:76px;cursor:pointer;border-radius:8px;line-height:1}
+#lb .navig:hover{background:var(--acc)}
+#lb .prev{left:12px}#lb .next{right:12px}
+#lb .lbbar{position:absolute;top:14px;left:0;right:0;text-align:center;color:#e9dfcd;font-size:.9rem;letter-spacing:.1em;text-transform:uppercase}
+#lb .close{position:absolute;top:8px;right:16px;background:none;border:0;color:#fff;font-size:2rem;cursor:pointer;line-height:1}
+#lb .close:hover{color:var(--acc)}
+.cell{cursor:zoom-in}
 .btn.danger{background:#b3402e}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:1.3rem;margin-bottom:1.2rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}
@@ -246,7 +261,35 @@ async function galleryPage(s, mode) {
     <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? "Accès invités — merci de ne pas partager le code." : "Choisissez vos photos, la sélection est enregistrée automatiquement."}</p></div>
     ${quotaBar}
   </div>
-  ${photos.length ? `<div class="grid">${cells}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
+  ${ev.welcome ? `<div class="welcome">${esc(ev.welcome)}</div>` : ""}
+  ${photos.length ? `<div class="grid" id="grid">${cells}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
+  <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
+  <script>
+  (function(){
+    var lb=document.getElementById('lb');if(!lb)return;
+    var img=lb.querySelector('img'),bar=lb.querySelector('.lbbar'),srcs=[],i=0;
+    document.getElementById('grid')&&document.getElementById('grid').addEventListener('click',function(e){
+      if(e.target.tagName!=='IMG')return;
+      srcs=[].map.call(document.querySelectorAll('#grid img'),function(x){return x.src});
+      i=srcs.indexOf(e.target.src);open();
+    });
+    function open(){lb.classList.add('on');show()}
+    function show(){img.src=srcs[i];bar.textContent=(i+1)+' / '+srcs.length}
+    function mv(d){i=(i+d+srcs.length)%srcs.length;show()}
+    lb.querySelector('.prev').onclick=function(e){e.stopPropagation();mv(-1)};
+    lb.querySelector('.next').onclick=function(e){e.stopPropagation();mv(1)};
+    lb.querySelector('.close').onclick=function(){lb.classList.remove('on')};
+    lb.addEventListener('click',function(e){if(e.target===lb||e.target===img)lb.classList.remove('on')});
+    document.addEventListener('keydown',function(e){
+      if(!lb.classList.contains('on'))return;
+      if(e.key==='Escape')lb.classList.remove('on');
+      if(e.key==='ArrowRight')mv(1);if(e.key==='ArrowLeft')mv(-1);
+    });
+    var tx=null;
+    lb.addEventListener('touchstart',function(e){tx=e.changedTouches[0].clientX});
+    lb.addEventListener('touchend',function(e){var d=e.changedTouches[0].clientX-tx;if(Math.abs(d)>50)mv(d<0?1:-1)});
+  })();
+  </script>
 </div>
 ${mode === "client" ? `<script>
 async function pick(id,cat,btn){
@@ -381,8 +424,10 @@ async function adminEvent(id) {
         <div><label>Quota sélection « Album » (0 = désactivé)</label><input name="quota_album" type="number" min="0" value="${e.quota_album}"></div>
         <div><label>Quota sélection « Tirages » (0 = désactivé)</label><input name="quota_tirages" type="number" min="0" value="${e.quota_tirages}"></div>
       </div>
+      <div><label>Message de bienvenue (visible des clients et invités — vide = aucun)</label>
+        <textarea name="welcome" rows="3" style="width:100%" placeholder="Ex : Merci pour votre confiance ! Prenez le temps de parcourir ces photos, cochez vos préférées pour l'album et les tirages…">${esc(e.welcome || "")}</textarea></div>
       <div class="row">
-        <div><label>Code invités (vide = désactivé)</label><input name="guest_code" value="${esc(code)}" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700"></div>
+        <div><label>Code invités (= accès rapide communiqué aux mariés)</label><input name="guest_code" value="${esc(code)}" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700"></div>
         <div><label>Invités peuvent télécharger ?</label>
           <select name="guest_download"><option value="1" ${e.guest_download ? "selected" : ""}>Oui</option><option value="0" ${!e.guest_download ? "selected" : ""}>Non (consultation seule)</option></select></div>
         <div><label>Clients peuvent télécharger leur sélection ?</label>
@@ -671,8 +716,8 @@ export default {
         m = path.match(/^\/admin\/event\/(\d+)\/save$/);
         if (m && isPost) {
           const f = await formFields();
-          await DB.prepare(`UPDATE events SET couple=?, wedding_date=?, quota_album=?, quota_tirages=?, guest_code=NULLIF(?,''), guest_download=?, client_download=?, active=? WHERE id=?`)
-            .bind(f.couple, f.wedding_date || null, +f.quota_album || 0, +f.quota_tirages || 0, String(f.guest_code || "").trim().toUpperCase(), +f.guest_download, +f.client_download, +f.active, +m[1]).run();
+          await DB.prepare(`UPDATE events SET couple=?, wedding_date=?, quota_album=?, quota_tirages=?, guest_code=NULLIF(?,''), guest_download=?, client_download=?, active=?, welcome=NULLIF(?,'') WHERE id=?`)
+            .bind(f.couple, f.wedding_date || null, +f.quota_album || 0, +f.quota_tirages || 0, String(f.guest_code || "").trim().toUpperCase(), +f.guest_download, +f.client_download, +f.active, String(f.welcome || "").trim(), +m[1]).run();
           return redirect(`/admin/event/${m[1]}?saved`);
         }
         m = path.match(/^\/admin\/event\/(\d+)\/reset-code$/);
