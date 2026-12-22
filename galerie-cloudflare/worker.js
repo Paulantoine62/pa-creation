@@ -120,6 +120,9 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN cover_photo_id INTEGER`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN published INTEGER DEFAULT 0`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE photos ADD COLUMN categorie TEXT`).run(); } catch { }
+  for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 30", "balance_due TEXT"]) {
+    try { await env.DB.prepare(`ALTER TABLE contracts ADD COLUMN ${col}`).run(); } catch { }
+  }
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
@@ -333,10 +336,16 @@ function registerPage(msg) {
 
 /* ============ Espace client ============ */
 async function espacePage(s) {
-  const ev = s.event, u = s.user;
-  const quotes = ev ? (await DB.prepare(`SELECT * FROM quotes WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`).bind(ev.id, u.email.toLowerCase()).all()).results : [];
-  const invoices = ev ? (await DB.prepare(`SELECT * FROM invoices WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`).bind(ev.id, u.email.toLowerCase()).all()).results : [];
-  const contracts = ev ? (await DB.prepare(`SELECT * FROM contracts WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`).bind(ev.id, u.email.toLowerCase()).all()).results : [];
+  const ev = s.event, u = s.user, em = u.email.toLowerCase();
+  const quotes = (await DB.prepare(ev
+    ? `SELECT * FROM quotes WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
+    : `SELECT * FROM quotes WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
+  const invoices = (await DB.prepare(ev
+    ? `SELECT * FROM invoices WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
+    : `SELECT * FROM invoices WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
+  const contracts = (await DB.prepare(ev
+    ? `SELECT * FROM contracts WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
+    : `SELECT * FROM contracts WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
   const steps = ev ? (await DB.prepare(`SELECT k, done FROM steps WHERE event_id=?`).bind(ev.id).all()).results : [];
   const myAvis = ev ? await DB.prepare(`SELECT * FROM reviews WHERE event_id=? AND user_id=?`).bind(ev.id, u.id).first() : null;
   const tl = STEP_DEFS.map(([k, label]) => {
@@ -344,10 +353,10 @@ async function espacePage(s) {
     return `<div class="tstep ${st && st.done ? "done" : ""}"><div class="dot"></div>${esc(label)}</div>`;
   }).join("");
   const docs = [];
-  quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.status, u: `/doc/q/${q.id}` }));
+  quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.status, u: `/doc/q/${q.id}`, accept: q.status === "envoyé" ? q.id : 0 }));
   contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}` }));
   invoices.forEach(i => docs.push({ t: "Facture", n: `FAC-${(i.created || "").slice(0, 4)}-${String(i.id).padStart(3, "0")}`, s: i.status, u: `/doc/f/${i.id}` }));
-  const docsHtml = docs.length ? docs.map(d => `<tr><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right"><a class="btn small ghost" href="${d.u}">Ouvrir</a></td></tr>`).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
+  const docsHtml = docs.length ? docs.map(d => `<tr><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right">${d.accept ? `<form method="post" action="/espace/devis/${d.accept}/accepter" style="display:inline" onsubmit="return confirm('Accepter définitivement ce devis ? Votre photographe réservera ensuite la date avec le contrat.')" ><button class="btn small">J'accepte ce devis</button></form> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a></td></tr>`).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
   return layout("Mon espace", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
@@ -401,7 +410,19 @@ function docCss() {
 .doc table{margin:1rem 0}
 .doc .tot{text-align:right;font-size:1.2rem;font-weight:700;font-family:Georgia,serif;border-top:2px solid var(--acc);padding-top:.6rem}
 .doc .legal{font-size:.75rem;color:var(--muted);margin-top:2rem;border-top:1px solid var(--line);padding-top:.8rem}
-@media print{header.top,footer,#toast{display:none!important}body{background:#fff}.doc{border:0;box-shadow:none;border-radius:0;max-width:100%;margin:0;padding:0}}
+/* contrat style maison */
+.ct{max-width:820px;margin:1.4rem auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:2.6rem 2.8rem;box-shadow:var(--sh);font-size:.9rem;line-height:1.6;color:#2b241d}
+.ct .band{position:relative;border-top:7px double var(--ink);border-bottom:7px double var(--ink);padding:.5rem 0;text-align:center;margin-bottom:1.6rem;letter-spacing:.55em;font-family:Georgia,serif;font-size:1.6rem;font-weight:700;text-indent:.55em;background:repeating-linear-gradient(90deg,transparent 0 9px,rgba(35,28,22,.14) 9px 13px)}
+.ct .parties{margin-bottom:1.2rem}
+.ct h2{font-size:1rem;margin:1.3rem 0 .3rem;color:var(--ink);font-family:Georgia,serif}
+.ct h2 span{color:#a9843c}
+.ct p{margin:.25rem 0}
+.ct em.f{background:#f6efdf;border-bottom:1px solid #c9a24b;padding:0 .4rem;font-style:normal;font-weight:600;white-space:pre-wrap}
+.ct .desc{background:#faf6f0;border:1px solid #e5dccf;border-radius:8px;padding:1rem 1.2rem;margin-top:1.2rem}
+.ct .sign{display:flex;gap:2rem;margin-top:2rem}
+.ct .sign div{flex:1;border:1px dashed #cbbfae;border-radius:8px;min-height:130px;padding:.8rem;text-align:center}
+.ct .sign b{display:block;margin-bottom:.4rem}
+@media print{@page{size:A4;margin:14mm}header.top,footer,#toast{display:none!important}body{background:#fff}.doc,.ct{border:0;box-shadow:none;border-radius:0;max-width:100%;margin:0;padding:0}.ct h2{page-break-after:avoid}.ct,.doc{page-break-inside:auto}em.f{background:#fff}}
 </style>`;
 }
 function docHead(titre, ref, dateTxt) {
@@ -429,7 +450,7 @@ function docQuotePage(q, isAdmin) {
   ${q.notes ? `<p style="white-space:pre-wrap">${esc(q.notes)}</p>` : ""}
   <p class="muted">Devis gratuit et sans engagement, valable 30 jours. Réservation du créneau confirmée par devis accepté + acompte.</p>
   <p class="legal">${DOC_LEGAL}</p>
-  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${q.status !== "signé" && q.status !== "refusé" ? `<form method="post" action="/admin/devis/${q.id}/to-contrat" style="display:inline"><button class="btn small ghost">Générer le contrat à signer</button></form> ` : ""}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form></p>` : ""}
+  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : ""}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form></p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p></div>`);
 }
 function docInvoicePage(v, isAdmin) {
@@ -443,22 +464,97 @@ function docInvoicePage(v, isAdmin) {
   ${isAdmin ? `<p class="no-print" style="margin-top:1.2rem"><form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyée"><button class="btn small ghost">Marquer envoyée</button></form> <form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="acompte"><button class="btn small ghost">Acompte reçu</button></form> <form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="payée"><button class="btn small">Marquer payée</button></form></p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/factures" : "/espace"}">← Retour</a></p></div>`);
 }
-function docContractPage(c, signedView) {
+function f(t, def) { return `<em class="f">${esc(t || def || "—")}</em>`; }
+function docContractPage(c, signedView, isAdmin) {
   const items = parseItems(c.items);
-  return layout("Contrat " + c.id, `${docHead("Contrat de prestation photo", `CONTRAT-${String(c.id).padStart(3, "0")}`, (c.created || "").slice(0, 10))}
-  ${docClientBlock(c.client_name, c.client_email, "", c.event_date, c.venue)}
-  ${docItemsTable(items)}
-  <p class="tot">Total : ${money(itemsTotal(items))}</p>
-  <div style="font-size:.9rem;line-height:1.6">
-  <p><b>1. Objet</b> — La prestation photographique détaillée ci-dessus sera réalisée le ${esc(c.event_date || "jour convenu")}${c.venue ? " à " + esc(c.venue) : ""}.</p>
-  <p><b>2. Réservation</b> — La réservation du créneau est confirmée par la signature du présent contrat et le versement d'un acompte de 30 % du montant total. Le solde est réglé au plus tard avant la remise des photos.</p>
-  <p><b>3. Livraison</b> — Les photos sont livrées en haute définition dans une galerie privée en ligne, accessible aux clients et à leurs proches.</p>
-  <p><b>4. Signature électronique</b> — La saisie du nom complet ci-dessous, accompagnée de la case à cocher, vaut signature au sens de l'article 1366 du Code civil.</p>
+  const total = itemsTotal(items);
+  const pct = c.acompte_pct || 30;
+  const ac = Math.round(total * pct) / 100;
+  const urlSign = ORIGIN + "/sign/" + c.token;
+  return layout("Contrat " + c.id, `${docCss()}
+<div class="ct">
+  <div class="band">CONTRAT</div>
+  <div class="parties">
+    <p><b>Entre P.A. Création</b><br>Ci-dessous désigné « le Photographe »<br>SIRET 909 041 378 00011 · Saint-Omer (62)</p>
+    <p style="margin-top:.6rem"><b>Et ${f(c.client_name, "Mme & Mr X")}</b><br>Ci-dessous désignés « les Clients »<br>Demeurants : ${f(c.address)} · Port : ${f(c.phone)}</p>
+    <p style="margin-top:.8rem;text-transform:uppercase;letter-spacing:.05em">Il a été expressément convenu et accepté ce qui suit :</p>
   </div>
-  ${c.signed_at ? `<p class="card" style="border-left:4px solid var(--acc);margin-top:1.2rem">Contrat signé par <b>${esc(c.signed_name)}</b> le ${esc((c.signed_at || "").slice(0, 16))}.</p>` : ""}
-  ${signedView ? `<form method="post" action="/sign/${c.token}"><label>Je soussigné(e), nom complet *</label><input name="signed_name" required placeholder="Prénom et nom"><p style="margin-top:.7rem"><label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:500"><input type="checkbox" name="accept" value="1" required style="width:auto;margin-top:.25rem"> J'ai lu et j'accepte le présent contrat et ses conditions (dont l'acompte de 30 %). Ma saisie du nom ci-dessus vaut signature électronique.</label></p><p style="margin-top:.9rem"><button class="btn">Signer le contrat</button></p></form>` : ""}
+  <h2>Article 1 <span>– Objet du contrat</span></h2>
+  <p>Les Clients mandater le Photographe pour réaliser une séance photographique mariage de ${f(c.duree, "X")} heures.</p>
+  <h2>Article 2 <span>– Déroulement de la prestation</span></h2>
+  <p>La prestation sera réalisée le ${f(c.event_date, "00/00/0000")}, à ${f(c.venue, "[nom de la ville]")} de ${f(c.start_t, "00:00")} à ${f(c.end_t, "00:00")}.</p>
+  <h2>Article 3 <span>– Prix</span></h2>
+  <p>La prestation sera réalisée pour un prix de ${f(money(total), "X €")}.</p>
+  <p>Il comprend les frais de déplacement, le travail de prise de vue et le travail de postproduction.</p>
+  <p>Ne sont pas compris certains frais annexes éventuels liés à la réalisation de la prestation, comme, par exemple, les frais de stationnement, entrées, péages, etc., qui sont à la charge des Clients.</p>
+  <p>De sa propre initiative, ou à la demande des Clients, le Photographe pourra traiter quelques photos, en plus du traitement habituel, d'une façon particulière (noir et blanc), dans la limite d'environ 5 % du nombre total des photos.</p>
+  <p>Toute demande spécifique au-delà des 5 % sera facturée à un tarif horaire.</p>
+  <p>Toute modification au présent contrat entraînant la modification du prix convenu fera l'objet de la rédaction d'un nouveau contrat.</p>
+  <h2>Article 4 <span>– Modalité de paiements et moyens de paiement</span></h2>
+  <p>Les Clients versent un acompte de ${f(String(pct) + " %", "__ %")} ce jour, soit ${f(money(ac), "__ €")}. La date de la prestation sera réservée dès la réception du paiement. Le solde, soit ${f(money(total - ac), "X €")} sera réglé à la remise du support des photos, soit au maximum le ${f(c.balance_due, "__/__/20__")}. Le taux des pénalités (par jour) de retard est égal à 10 % du solde à régler. Les moyens de paiements acceptés sont les chèques à l'ordre de « Paul ANTOINE », les virements bancaires au compte du Photographe et les paiements en espèces.</p>
+  <h2>Article 5 <span>– Annulation</span></h2>
+  <p>En cas d'impossibilité majeure pour le Photographe d'assurer lui-même la prestation convenue, il en informera les Clients qui obtiendront un remboursement de l'acompte versé.</p>
+  <h2>Article 6 <span>– Obligations des Clients</span></h2>
+  <p>Les Clients reconnaissent avoir engagé le Photographe en grande partie en raison de son style photographique auquel ils adhérent : ils lui laissent toute liberté pour réaliser le reportage et éditer les photos selon sa seule inspiration.</p>
+  <p><b>Les Clients sont responsables d'obtenir l'autorisation de photographier la cérémonie dans les lieux de culte ou tout autre lieu où cela peut se révéler nécessaire</b> (lieux privés, par exemple) : en l'absence d'autorisation, le Photographe ne pourra être tenu responsable de l'inexécution de sa mission dans ces lieux. Les Clients s'engagent à tout mettre en œuvre pour faciliter le travail du Photographe, comme par exemple (liste non limitative) :</p>
+  <p>– lui présenter avant les cérémonies les personnes de la famille proche (parents, grands parents, frères et sœurs, etc.) et toute autre personne que le Photographe aurait à connaître pour la bonne exécution de sa prestation<br>
+  – lui expliquer, le cas échéant, les situations familiales délicates pour lui éviter de commettre des impairs<br>
+  – la remise d'un « guide de l'événement » détaillant les moments-clés spécifiques à ce mariage pour lesquels les Clients souhaiteraient des photos, comme tout autre évènement ou chronologie spécifique que le Photographe aurait à connaître. Dans ce cadre, la coopération d'une personne désignée par les Clients pour aider le Photographe dans sa mission est souhaitée.<br>
+  – l'organisation des lieux ainsi que la consigne donnée à la famille et tous les invités de ne pas gêner le Photographe dans son travail<br>
+  – la constitution d'une liste des groupes à photographier, avec un coordinateur affecté à l'organisation de cette prise de vue</p>
+  <h2>Article 7 <span>– Obligations du Photographe</span></h2>
+  <p>Le Photographe s'engage :</p>
+  <p>– à mettre toute son expérience et sa sensibilité artistique au service du reportage du mariage visé par le présent contrat.<br>
+  – à réaliser son reportage avec toute la discrétion voulue et à mettre tous les moyens techniques en œuvre pour mener la reportage à bonne fin<br>
+  – à photographier tous les évènements spécifiques à ce mariage et toutes les personnes importantes, dès lors que ceux-ci lui auront été désignés.<br>
+  – à fournir des supports de qualité professionnelle<br>
+  – à livrer l'intégralité des photos qu'il estime à la hauteur de la prestation sous 30 jours après le mariage (format web + HD).</p>
+  <p>En cas de perte, de vol ou de destruction des images prises dans le cadre de ce contrat, le Photographe s'engage à restituer toutes les sommes perçues au titre de sa prestation.</p>
+  <p>Le Photographe conserve les fichiers pendant 1 an après la date du mariage.</p>
+  <h2>Article 8 <span>– Délais</span></h2>
+  <p>Les photos sont mises en ligne (galerie privée) sur le site du Photographe au maximum 30 jours après la date de la dernière séance de prise de vue. Elles y resteront à disposition pendant 1 an, renouvelable une fois sur simple demande.</p>
+  <h2>Article 9 <span>– Propriété intellectuelle et droit d'auteur</span></h2>
+  <p><b>Principes</b></p>
+  <p>L'auteur d'une œuvre jouit d'un droit de propriété exclusif dès sa création (article L.111-1 et L.123-1 du code de la propriété intellectuelle).</p>
+  <p>Le droit moral permet à l'auteur de jouir du droit au respect de son nom, de sa qualité et de son œuvre (article L.121-1). Il s'agit d'un droit illimité, inaliénable et perpétuel.</p>
+  <p>Le droit au respect de l'œuvre protège l'intégrité de l'œuvre qui ne doit être ni modifiée, ni dénaturée. Toute reproduction d'image est illégale. Le droit patrimonial permet à l'auteur d'obtenir une rémunération pour l'exploitation de son œuvre et de décider de quelle façon elle sera exploitée.</p>
+  <p><b>Application</b></p>
+  <p>Les photos sont la propriété du Photographe et peuvent être utilisées sur ses supports de communication.</p>
+  <p>Les images fournies aux Clients ne peuvent être utilisées que dans un cadre familial, à titre strictement personnel et privé.</p>
+  <p>Cependant, le Photographe autorise les Clients à reproduire et diffuser ses images sur les réseaux sociaux, blog personnel, site ou support d'information locale ou générale dès lors que les Clients :</p>
+  <p>– mentionnent le nom du Photographe, sous une forme ou sous une autre (ex. : @pacreation ou « Photographe : PA Création »). Cette mention doit figurer au regard de chaque photo dans des conditions permettant, sans ambiguïté ni confusion, l'identification de l'auteur et de la photographie (pour un ensemble de photos, un « crédit photo » peut suffire)<br>
+  – s'engagent à ne pas modifier les images (couleurs, contrastes, recadrage, etc.), pour quelque raison que ce soit</p>
+  <p>Si les clients souhaitent dépasser ces cadres, ils devront adresser une demande en ce sens au Photographe en étant très précis sur les conditions de cette utilisation (étendue de leur exploitation, destination par exemple, supports, durée, etc.). Il pourra être demandé une compensation financière en rapport avec l'usage des images sur lesquelles portent cette demande. Les clients s'engagent à respecter scrupuleusement l'utilisation déclarée. Toute autre utilisation, réutilisation, extension d'utilisation devra faire l'objet, pour être licite, d'une nouvelle demande d'autorisation préalable et du paiement de nouveaux droits.</p>
+  <h2>Article 10 <span>– Droit des personnes représentées (droit à l'image)</span></h2>
+  <p>Les Clients sont informés que le Photographe pourra utiliser certaines photos prises lors du reportage.</p>
+  <p>Cette diffusion répond à un certain nombre de critères très stricts que le Photographe s'engage à respecter :</p>
+  <p>– Elle ne concerne que la seule promotion de l'activité du photographe : il s'agit de ne montrer que des photos mettant en valeur son travail et lui permettant de promouvoir et développer son activité<br>
+  – Elle ne concerne que des supports d'une durée de vie limitée (galeries de sites internet, pages professionnelles des réseaux sociaux, expositions)<br>
+  – Dans le respect des textes, aucune photo susceptible de porter atteinte à la réputation des personnes représentées, ou risquant de leur nuire d'une façon quelconque, ne sera diffusée.<br>
+  – Aucun nom ou lieu ne sera divulgué</p>
+  <p>Pour toute autre utilisation, le Photographe devra obtenir un accord écrit des Clients.</p>
+  <h2>Article 11 <span>– Descriptif</span></h2>
+  <div class="desc">
+    <p>Date du reportage : ${f(c.event_date, "00/00/0000")}</p>
+    <p>Montant de la prestation : ${f(money(total), "X €")}</p>
+    <p>Un dépôt d'arrhes de ${f(money(ac), "X €")} est versé à la date du ${f((c.created || "").slice(0, 10), "00/00/0000")}.</p>
+    <p>Modalité de paiement : Chèque / Virement</p>
+    <p>Le solde, soit ${f(money(total - ac), "X €")} sera réglé à la remise du support des photos, soit au maximum le ${f(c.balance_due, "00/00/2000")}.</p>
+  </div>
+  <p style="margin-top:1.2rem">Le présent contrat a été établi le ${f((c.created || "").slice(0, 10), "00/00/2000")} en autant d'exemplaires que de parties.</p>
+  <p><b>SIGNATURES</b></p>
+  <div class="sign">
+    <div><b>Du Photographe</b>${c.signed_at ? "" : ""}</div>
+    <div><b>Des Clients</b>précédée de la mention « Bon pour accord »${c.signed_at ? `<p style="margin-top:.6rem;font-family:Georgia,serif;font-size:1.05rem">Bon pour accord<br><b>${esc(c.signed_name)}</b><br><span class="muted" style="font-size:.75rem">signé électroniquement le ${esc((c.signed_at || "").slice(0, 16))}</span></p>` : ""}</div>
+  </div>
   <p class="legal">${DOC_LEGAL}</p>
-  <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button></p></div>`);
+</div>
+${isAdmin && !c.signed_at ? `<div class="wrap"><div style="max-width:820px;margin:0 auto 1rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature à transmettre au client :</b>
+    <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre contrat à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small ghost" href="/sign/${esc(c.token)}">Voir la page de signature</a></div></div>` : ""}
+${c.signed_at ? `<p class="wrap center" style="margin-bottom:1.6rem"><span class="card" style="display:inline-block;border-left:4px solid var(--acc)">Contrat signé par <b>${esc(c.signed_name)}</b> le ${esc((c.signed_at || "").slice(0, 16))} ✓</span></p>` : ""}
+${signedView ? `<div class="wrap"><form method="post" action="/sign/${c.token}" style="max-width:640px;margin:0 auto 2rem" class="card"><h3>Signature électronique</h3><p class="muted" style="margin-top:0">En application de l'article 1366 du Code civil, la saisie de votre nom complet accompagnée de la case à cocher ci-dessous vaut signature électronique.</p><label>Je soussigné(e), nom complet *</label><input name="signed_name" required placeholder="Prénom et nom"><p style="margin-top:.7rem"><label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:500"><input type="checkbox" name="accept" value="1" required style="width:auto;margin-top:.25rem"> J'ai lu l'intégralité du contrat et j'accepte ses conditions (dont l'acompte). Ma saisie du nom ci-dessus vaut signature.</label></p><p style="margin-top:.9rem"><button class="btn">Signer le contrat</button></p></form></div>` : ""}
+<p class="center" style="margin-bottom:2.4rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p>`);
 }
 
 function loginPage(msg) {
@@ -830,7 +926,7 @@ async function adminQuotes(q) {
     <td style="text-align:right;white-space:nowrap">
       <a class="btn small ghost" href="/doc/q/${x.id}">Ouvrir</a>
       <a class="btn small ghost" href="/admin/devis/nouveau?copy=${x.id}">Dupliquer</a>
-      ${x.status !== "signé" ? `<form method="post" action="/admin/devis/${x.id}/to-contrat" style="display:inline"><button class="btn small">Contrat</button></form>` : ""}
+      ${x.status !== "signé" ? `<a class="btn small" href="/admin/devis/${x.id}/contrat">Contrat</a>` : ""}
       <form method="post" action="/admin/devis/${x.id}/to-facture" style="display:inline"><button class="btn small ghost">Facture</button></form>
       <form method="post" action="/admin/devis/${x.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce devis ?')"><button class="btn small danger">✕</button></form>
     </td></tr>`).join("") : `<tr><td colspan="6" class="muted">Aucun devis — cliquez « Nouveau devis ».</td></tr>`;
@@ -888,6 +984,41 @@ async function adminQuoteForm(q) {
       <label>Notes affichées sur le devis (facultatif)</label><textarea name="notes" rows="2">${esc(prefill.notes || "")}</textarea>
       <p style="margin-top:1rem"><button class="btn" name="save" value="brouillon">Enregistrer</button>
       <button class="btn ghost" name="save" value="envoyé">Enregistrer &amp; marquer envoyé</button></p>
+    </form>
+  </div>
+</div>`, { nav: ADMIN_NAV, logout: true });
+}
+
+async function adminContratForm(devisId) {
+  const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+devisId).first();
+  if (!x) return redirect("/admin/devis");
+  const items = parseItems(x.items);
+  const total = itemsTotal(items);
+  return layout("Contrat à générer", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:760px">
+  <p><a href="/admin/devis">← Tous les devis</a></p>
+  <div class="card"><h3>Contrat — ${esc(x.client_name || "")}</h3>
+    <p class="muted" style="margin-top:0">Le contrat reprend votre modèle complet (11 articles). Il sera pré-rempli avec le devis ${quoteRef(x)} — total ${money(total)}. Remplissez ce qui est connu ; le client signera en ligne à la suite.</p>
+    <form method="post" action="/admin/devis/${x.id}/contrat">
+      <div class="row">
+        <div><label>Clients (noms) *</label><input name="client_name" required value="${esc(x.client_name || "")}"></div>
+        <div><label>Téléphone</label><input name="phone" value="${esc(x.client_phone || "")}"></div>
+      </div>
+      <label>Demeurants (adresse des clients)</label><input name="address" placeholder="12 rue des Lilas, 62500 Saint-Omer">
+      <div class="row">
+        <div><label>Date du mariage</label><input name="event_date" type="date" value="${esc(x.event_date || "")}"></div>
+        <div><label>Lieu / ville</label><input name="venue" value="${esc(x.venue || "")}"></div>
+      </div>
+      <div class="row">
+        <div><label>Durée (heures)</label><input name="duree" placeholder="9" value=""></div>
+        <div><label>Heure de début</label><input name="start_t" placeholder="14:00"></div>
+        <div><label>Heure de fin</label><input name="end_t" placeholder="23:30"></div>
+      </div>
+      <div class="row">
+        <div><label>Acompte (%)</label><input name="acompte_pct" type="number" min="0" max="100" value="30"></div>
+        <div><label>Solde à régler au plus tard le</label><input name="balance_due" type="date"></div>
+      </div>
+      <p style="margin-top:1rem"><button class="btn">Générer le contrat et son lien de signature</button></p>
     </form>
   </div>
 </div>`, { nav: ADMIN_NAV, logout: true });
@@ -1328,6 +1459,15 @@ export default {
         if (!s || s.role !== "client") return redirect("/");
         return html(await espacePage(s));
       }
+      m = path.match(/^\/espace\/devis\/(\d+)\/accepter$/);
+      if (m && isPost) {
+        if (!s || s.role !== "client") return redirect("/");
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+m[1]).first();
+        if (!q || (String(q.client_email || "").toLowerCase() !== s.user.email.toLowerCase() && !(s.event && q.event_id === s.event.id))) return redirect("/espace");
+        await DB.prepare(`UPDATE quotes SET status='accepté' WHERE id=?`).bind(q.id).run();
+        await setStep(DB, q.event_id, "devis", 1);
+        return redirect("/espace");
+      }
       if (path === "/espace/avis" && isPost) {
         if (!s || s.role !== "client" || !s.event) return redirect("/espace");
         const f = await formFields();
@@ -1345,7 +1485,7 @@ export default {
         const mine = (x) => s.role === "admin" || (s.event && x && (x.event_id === s.event.id || String(x.client_email || "").toLowerCase() === (s.user && s.user.email ? s.user.email.toLowerCase() : "§")));
         if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); return html(docQuotePage(x, s.role === "admin")); }
         if (m[1] === "f") { const v = await DB.prepare(`SELECT * FROM invoices WHERE id=?`).bind(id).first(); if (!v) return redirect("/admin/factures"); if (!mine(v)) return redirect("/espace"); return html(docInvoicePage(v, s.role === "admin")); }
-        const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false));
+        const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false, s.role === "admin"));
       }
       m = path.match(/^\/sign\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
@@ -1632,6 +1772,20 @@ export default {
           await DB.prepare(`UPDATE quotes SET status=? WHERE id=?`).bind(st, +m[1]).run();
           if (st === "accepté" && qq) await setStep(DB, qq.event_id, "devis", 1);
           return redirect(`/doc/q/${m[1]}`);
+        }
+        m = path.match(/^\/admin\/devis\/(\d+)\/contrat$/);
+        if (m) {
+          if (isPost) {
+            const f = await formFields();
+            const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+m[1]).first();
+            if (!x) return redirect("/admin/devis");
+            const tok = rnd(12);
+            const r = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, address, event_date, venue, duree, start_t, end_t, acompte_pct, balance_due, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .bind(x.id, x.event_id, String(f.client_name).trim().slice(0, 120), x.client_email, String(f.phone || "").slice(0, 30) || null, String(f.address || "").slice(0, 200) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, String(f.duree || "").slice(0, 20) || null, String(f.start_t || "").slice(0, 10) || null, String(f.end_t || "").slice(0, 10) || null, Math.min(100, Math.max(0, +f.acompte_pct || 30)), f.balance_due || null, x.items, x.total, tok).run();
+            await DB.prepare(`UPDATE quotes SET status='contrat' WHERE id=?`).bind(x.id).run();
+            return redirect(`/doc/c/${r.meta.last_row_id}`);
+          }
+          return html(await adminContratForm(m[1]));
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/to-contrat$/);
         if (m && isPost) {
