@@ -305,7 +305,55 @@ async function adminHome() {
     </form>
   </div>
   ${cards || `<div class="card center muted">Aucun événement pour l'instant.</div>`}
-</div>`, { nav: `<span class="muted">Photographe</span>`, logout: true });
+</div>`, { nav: `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`, logout: true });
+}
+
+async function adminUsers(msg) {
+  const users = await DB.prepare(`SELECT u.id, u.email, u.role, u.name, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
+  const rows = users.results.map(u => `
+    <tr>
+      <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}</td>
+      <td>${u.role === "admin" ? '<span class="badge">photographe</span>' : `<span class="badge blue">client</span> <span class="muted">${esc(u.couple || "—")}</span>`}</td>
+      <td style="text-align:right;white-space:nowrap">
+        ${u.role === "client" ? `
+          <form method="post" action="/admin/client/${u.id}/reset" style="display:inline" onsubmit="return confirm('R\u00e9initialiser le mot de passe de ${esc(u.email)} ?')">
+            <button class="btn small ghost">Nouveau mot de passe</button></form>
+          <form method="post" action="/admin/client/${u.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')">
+            <button class="btn small danger">Supprimer</button></form>` : `<span class="muted">—</span>`}
+      </td>
+    </tr>`).join("");
+  return layout("Utilisateurs", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem">
+  ${msg ? `<div class="card" style="border-left:4px solid var(--acc)">${msg}</div>` : ""}
+  <div class="card">
+    <h3>Tous les comptes</h3>
+    <p class="muted" style="margin-top:0">Les clients se connectent avec cet e-mail + mot de passe. « Nouveau mot de passe » en genere un neuf que vous communiquez au client.</p>
+    <table>
+      <thead><tr><th>Compte</th><th>Rôle</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+  <p><a class="btn" href="/admin">← Retour aux événements</a></p>
+</div>`, { nav: `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`, logout: true });
+}
+
+async function adminAccount(msg, uid) {
+  const me = await DB.prepare(`SELECT id, email FROM users WHERE id=?`).bind(uid).first();
+  return layout("Mon compte", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:640px">
+  ${msg ? `<div class="card" style="border-left:4px solid var(--acc)">${msg}</div>` : ""}
+  <div class="card">
+    <h3>Changer mon mot de passe</h3>
+    <p class="muted" style="margin-top:0">Connecté en tant que <b>${esc(me ? me.email : "")}</b>. Choisissez un mot de passe long (une phrase entière est idéale).</p>
+    <form method="post" action="/admin/account/change">
+      <label>Mot de passe actuel</label><input name="current" type="password" required autocomplete="current-password">
+      <label>Nouveau mot de passe (8 caractères minimum)</label><input name="next" type="password" required minlength="8" autocomplete="new-password">
+      <label>Confirmer le nouveau</label><input name="confirm" type="password" required minlength="8" autocomplete="new-password">
+      <p style="margin-top:1rem"><button class="btn">Enregistrer</button></p>
+    </form>
+  </div>
+  <p><a class="btn ghost" href="/admin">← Retour aux événements</a></p>
+</div>`, { nav: `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`, logout: true });
 }
 
 async function adminEvent(id) {
@@ -399,7 +447,7 @@ document.getElementById('upbtn').onclick=async()=>{
   xhr.onload=()=>{document.getElementById('upmsg').textContent=xhr.status===200?xhr.responseText:'Erreur '+xhr.status;document.getElementById('upfiles').value=''};
   xhr.open('POST','/admin/upload/${id}');xhr.send(fd);
 };
-</script>`, { nav: `<span class="muted">Photographe</span>`, logout: true });
+</script>`, { nav: `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`, logout: true });
 }
 
 /* ================= ZIP (format STORE, sans compression — les photos le sont déjà) ================= */
@@ -581,6 +629,32 @@ export default {
       if (path.startsWith("/admin")) {
         if (!s || s.role !== "admin") return redirect("/");
         if (path === "/admin" || path === "/admin/") return new Response(await adminHome(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/users") {
+          const np = url.searchParams.get("np");
+          const nm = url.searchParams.get("email");
+          const msg = np ? `Nouveau mot de passe pour <b>${esc(nm || "")}</b> : <code style="font-size:1.05rem;background:#f3ead9;padding:.2rem .6rem;border-radius:6px"><b>${esc(np)}</b></code> — communiquez-le au client, puis retournez sur « Utilisateurs » pour ne plus l'afficher.` : null;
+          return new Response(await adminUsers(msg), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        }
+        if (path === "/admin/account") return new Response(await adminAccount(url.searchParams.get("ok") ? "Mot de passe mis à jour ✓" : null, s.user.id), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/account/change" && isPost) {
+          const f = await formFields();
+          if (f.next !== f.confirm) return html(loginPage("Le nouveau mot de passe et la confirmation diffèrent."), 400);
+          if (String(f.next).length < 8) return html(loginPage("Mot de passe trop court (8 caractères minimum)."), 400);
+          const u = await DB.prepare(`SELECT * FROM users WHERE id=?`).bind(s.user.id).first();
+          if (!u || (await pbkdf2(f.current, u.pass_salt)) !== u.pass_hash) return html(loginPage("Mot de passe actuel incorrect."), 403);
+          const salt = rnd(16);
+          await DB.prepare(`UPDATE users SET pass_salt=?, pass_hash=? WHERE id=?`).bind(salt, await pbkdf2(f.next, salt), s.user.id).run();
+          return redirect("/admin/account?ok");
+        }
+        m = path.match(/^\/admin\/client\/(\d+)\/reset$/);
+        if (m && isPost) {
+          const c = await DB.prepare(`SELECT email FROM users WHERE id=? AND role='client'`).bind(+m[1]).first();
+          if (!c) return redirect("/admin/users");
+          const newpw = rnd(10);
+          const salt2 = rnd(16);
+          await DB.prepare(`UPDATE users SET pass_salt=?, pass_hash=? WHERE id=?`).bind(salt2, await pbkdf2(newpw, salt2), +m[1]).run();
+          return redirect(`/admin/users?np=${encodeURIComponent(newpw)}&email=${encodeURIComponent(c.email)}`);
+        }
         m = path.match(/^\/admin\/event\/(\d+)$/);
         if (m) return new Response(await adminEvent(+m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         m = path.match(/^\/admin\/gallery\/(\d+)$/);
