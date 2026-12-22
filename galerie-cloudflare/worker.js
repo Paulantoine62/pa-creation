@@ -111,6 +111,15 @@ async function setStep(db, evId, k, done) {
   await db.prepare(`INSERT INTO steps (event_id, k, done, done_at) VALUES (?,?,?,CASE WHEN ?=1 THEN datetime('now') ELSE NULL END)
     ON CONFLICT(event_id,k) DO UPDATE SET done=excluded.done, done_at=excluded.done_at`).bind(evId, k, done ? 1 : 0, done ? 1 : 0).run();
 }
+/* copie signée rangée dans le dossier R2 de l'événement */
+async function archiveSignedDoc(kind, x, bodyHtml) {
+  try {
+    const ref = kind === "c" ? `CONTRAT-${String(x.id).padStart(3, "0")}` : `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`;
+    const key = `dossiers/evenement-${x.event_id || "hors-dossier"}/${ref}-signe.html`;
+    await BUCKET.put(key, bodyHtml, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+    return key;
+  } catch { return null; }
+}
 
 let dbReady = false;
 async function ensureDb(env) {
@@ -120,9 +129,19 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN cover_photo_id INTEGER`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN published INTEGER DEFAULT 0`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE photos ADD COLUMN categorie TEXT`).run(); } catch { }
-  for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 30", "balance_due TEXT"]) {
+  for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 30", "balance_due TEXT", "signed_key TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE contracts ADD COLUMN ${col}`).run(); } catch { }
   }
+  for (const col of ["phone TEXT", "email2 TEXT", "phone2 TEXT"]) {
+    try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col}`).run(); } catch { }
+  }
+  for (const col of ["client_email2 TEXT", "client_phone2 TEXT", "token TEXT", "signed_name TEXT", "signed_at TEXT", "signed_key TEXT"]) {
+    try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN ${col}`).run(); } catch { }
+  }
+  try {
+    const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
+    for (const row of noTok.results) await env.DB.prepare(`UPDATE quotes SET token=? WHERE id=?`).bind(rnd(12), row.id).run();
+  } catch { }
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
@@ -133,9 +152,23 @@ async function ensureDb(env) {
 }
 
 async function login(env, email, password) {
-  const u = await env.DB.prepare(`SELECT * FROM users WHERE lower(email)=?`).bind(String(email).toLowerCase().trim()).first();
+  const em = String(email).toLowerCase().trim();
+  const u = await env.DB.prepare(`SELECT * FROM users WHERE lower(email)=? OR lower(COALESCE(email2,''))=?`).bind(em, em).first();
   if (!u) return null;
   return (await pbkdf2(password, u.pass_salt)) === u.pass_hash ? u : null;
+}
+/* les deux e-mails d'un même compte (les 2 mariés) */
+function emailsOf(u) {
+  const a = [];
+  if (u && u.email) a.push(String(u.email).toLowerCase());
+  if (u && u.email2) a.push(String(u.email2).toLowerCase());
+  return a;
+}
+function docMatchesUser(x, u) {
+  if (!x) return false;
+  const ems = emailsOf(u);
+  const e1 = String(x.client_email || "").toLowerCase(), e2 = String(x.client_email2 || "").toLowerCase();
+  return (e1 && ems.includes(e1)) || (e2 && ems.includes(e2));
 }
 
 async function session(req, env) {
@@ -336,16 +369,22 @@ function registerPage(msg) {
 
 /* ============ Espace client ============ */
 async function espacePage(s) {
-  const ev = s.event, u = s.user, em = u.email.toLowerCase();
-  const quotes = (await DB.prepare(ev
-    ? `SELECT * FROM quotes WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
-    : `SELECT * FROM quotes WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
-  const invoices = (await DB.prepare(ev
-    ? `SELECT * FROM invoices WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
-    : `SELECT * FROM invoices WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
-  const contracts = (await DB.prepare(ev
-    ? `SELECT * FROM contracts WHERE event_id=? OR (client_email IS NOT NULL AND lower(client_email)=?) ORDER BY id DESC`
-    : `SELECT * FROM contracts WHERE client_email IS NOT NULL AND lower(client_email)=? ORDER BY id DESC`).bind(...(ev ? [ev.id, em] : [em])).all()).results;
+  const ev = s.event, u = s.user;
+  const ems = emailsOf(u); if (!ems.length) ems.push("§");
+  const ph = ems.map(() => "?").join(",");
+  const matchSql2 = `(client_email IS NOT NULL AND lower(client_email) IN (${ph})) OR (client_email2 IS NOT NULL AND lower(client_email2) IN (${ph}))`;
+  const matchSql1 = `(client_email IS NOT NULL AND lower(client_email) IN (${ph}))`;
+  const qDocs = (t, two) => {
+    const m = two ? matchSql2 : matchSql1;
+    const sql = ev
+      ? `SELECT * FROM ${t} WHERE event_id=? OR ${m} ORDER BY id DESC`
+      : `SELECT * FROM ${t} WHERE ${m} ORDER BY id DESC`;
+    const args = ev ? (two ? [ev.id, ...ems, ...ems] : [ev.id, ...ems]) : (two ? [...ems, ...ems] : [...ems]);
+    return DB.prepare(sql).bind(...args).all().then(r => r.results);
+  };
+  const quotes = await qDocs("quotes", true);
+  const invoices = await qDocs("invoices", false);
+  const contracts = await qDocs("contracts", false);
   const steps = ev ? (await DB.prepare(`SELECT k, done FROM steps WHERE event_id=?`).bind(ev.id).all()).results : [];
   const myAvis = ev ? await DB.prepare(`SELECT * FROM reviews WHERE event_id=? AND user_id=?`).bind(ev.id, u.id).first() : null;
   const tl = STEP_DEFS.map(([k, label]) => {
@@ -353,10 +392,10 @@ async function espacePage(s) {
     return `<div class="tstep ${st && st.done ? "done" : ""}"><div class="dot"></div>${esc(label)}</div>`;
   }).join("");
   const docs = [];
-  quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.status, u: `/doc/q/${q.id}`, accept: q.status === "envoyé" ? q.id : 0 }));
-  contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}` }));
-  invoices.forEach(i => docs.push({ t: "Facture", n: `FAC-${(i.created || "").slice(0, 4)}-${String(i.id).padStart(3, "0")}`, s: i.status, u: `/doc/f/${i.id}` }));
-  const docsHtml = docs.length ? docs.map(d => `<tr><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right">${d.accept ? `<form method="post" action="/espace/devis/${d.accept}/accepter" style="display:inline" onsubmit="return confirm('Accepter définitivement ce devis ? Votre photographe réservera ensuite la date avec le contrat.')" ><button class="btn small">J'accepte ce devis</button></form> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a></td></tr>`).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
+  quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.signed_at ? "signé ✓" : q.status, u: `/doc/q/${q.id}`, signer: (!q.signed_at && (q.status === "envoyé" || q.status === "accepté") && q.token) ? `/signq/${q.token}` : "", arch: q.signed_key ? `/archive/q/${q.id}` : "" }));
+  contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}`, signer: "", arch: c.signed_key ? `/archive/c/${c.id}` : "" }));
+  invoices.forEach(i => docs.push({ t: "Facture", n: `FAC-${(i.created || "").slice(0, 4)}-${String(i.id).padStart(3, "0")}`, s: i.status, u: `/doc/f/${i.id}`, signer: "", arch: "" }));
+  const docsHtml = docs.length ? docs.map(d => `<tr><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
   return layout("Mon espace", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
@@ -383,6 +422,19 @@ async function espacePage(s) {
   </div>
   <div class="card"><h3>Vos documents (devis, contrat, factures)</h3>
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
+    <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
+  </div>
+  <div class="card"><h3>Votre compte</h3>
+    <p class="muted" style="margin-top:0">Vous êtes deux ? Renseignez le deuxième e-mail et les téléphones : vos documents vous parviennent dès que l'un des deux est reconnu. Connectez-vous avec l'un ou l'autre e-mail.</p>
+    <form method="post" action="/espace/coordonnees">
+      <label>E-mail de connexion</label><input value="${esc(u.email)}" disabled>
+      <div class="row">
+        <div><label>2ᵉ e-mail (votre moitié)</label><input name="email2" type="email" value="${esc(u.email2 || "")}"></div>
+        <div><label>Votre téléphone</label><input name="phone" value="${esc(u.phone || "")}"></div>
+        <div><label>2ᵉ téléphone</label><input name="phone2" value="${esc(u.phone2 || "")}"></div>
+      </div>
+      <p style="margin-top:.8rem"><button class="btn small">Enregistrer</button></p>
+    </form>
   </div>
   ${ev && ev.published && !myAvis ? `
   <div class="card" id="avis"><h3>Votre avis</h3>
@@ -395,7 +447,7 @@ async function espacePage(s) {
 </div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a>`, logout: true, who: esc(u.name || u.email) });
 }
 function pillStatus(st) {
-  const map = { brouillon: "draft", envoyé: "pub", envoyé: "pub", signé: "pub", "signé ✓": "pub", payée: "pub", acompte: "pub", accepté: "pub", "à signer": "draft", envoyée: "pub" };
+  const map = { brouillon: "draft", envoyé: "pub", signé: "pub", "signé ✓": "pub", payée: "pub", acompte: "pub", accepté: "pub", "à signer": "draft", envoyée: "pub", contrat: "pub" };
   return `<span class="pill ${map[st] || "draft"}">${esc(st || "—")}</span>`;
 }
 
@@ -430,9 +482,9 @@ function docHead(titre, ref, dateTxt) {
   return `${docCss()}<div class="doc"><div class="dochead"><img src="https://www.pacreation.fr/assets/img/logo-diaphragme.png" alt=""><div><b>P.A. Création</b><br><span class="muted" style="font-size:.8rem">Photographe mariage &amp; drone · Saint-Omer (62)<br>SIRET 909 041 378 00011 · contact@${d}.fr · 06 72 51 52 68</span></div></div>
 <h1>${titre} ${esc(ref)}</h1><p class="muted" style="margin-top:0">Émis le ${esc(dateTxt || "")}</p>`;
 }
-function docClientBlock(name, email, phone, evDate, venue) {
+function docClientBlock(name, email, phone, evDate, venue, email2, phone2) {
   return `<div style="display:flex;gap:2rem;flex-wrap:wrap;margin:1.2rem 0">
-  <div><label style="margin-top:0">Client</label><b>${esc(name || "—")}</b><br><span class="muted">${esc(email || "")}${phone ? " · " + esc(phone) : ""}</span></div>
+  <div><label style="margin-top:0">Clients</label><b>${esc(name || "—")}</b><br><span class="muted">${[email, email2].filter(Boolean).map(esc).join(" · ")}${phone ? " · " + esc(phone) : ""}${phone2 ? " / " + esc(phone2) : ""}</span></div>
   ${evDate ? `<div><label style="margin-top:0">Date de la prestation</label><b>${esc(evDate)}</b></div>` : ""}
   ${venue ? `<div><label style="margin-top:0">Lieu</label><b>${esc(venue)}</b></div>` : ""}</div>`;
 }
@@ -443,14 +495,22 @@ function docItemsTable(items) {
 const DOC_LEGAL = `TVA non applicable, art. 293 B du CGI (franchise en base de TVA). P.A. Création — SIRET 909 041 378 00011.`;
 function docQuotePage(q, isAdmin) {
   const items = parseItems(q.items);
-  return layout("Devis " + q.id, `${docHead("Devis", `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, (q.created || "").slice(0, 10))}
-  ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue)}
+  const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
+  const urlSign = ORIGIN + "/signq/" + (q.token || "");
+  const signBlock = q.signed_at ? `<div style="border:1.5px dashed #cbbfae;border-radius:8px;padding:.9rem 1.2rem;margin-top:1.2rem;text-align:center"><b>Bon pour accord</b><br><span style="font-family:Georgia,serif;font-size:1.1rem">${esc(q.signed_name)}</span><br><span class="muted" style="font-size:.75rem">signé électroniquement le ${esc((q.signed_at || "").slice(0, 16))}</span></div>` : "";
+  const shareBox = isAdmin && !q.signed_at && q.token ? `<div class="no-print" style="margin-top:1.2rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature du devis à transmettre :</b>
+    <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre devis à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small ghost" href="/signq/${esc(q.token)}">Voir la page de signature</a></div>` : "";
+  return layout("Devis " + q.id, `${docHead("Devis", ref, (q.created || "").slice(0, 10))}
+  ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue, q.client_email2, q.client_phone2)}
   ${docItemsTable(items)}
   <p class="tot">Total : ${money(itemsTotal(items))}</p>
   ${q.notes ? `<p style="white-space:pre-wrap">${esc(q.notes)}</p>` : ""}
-  <p class="muted">Devis gratuit et sans engagement, valable 30 jours. Réservation du créneau confirmée par devis accepté + acompte.</p>
+  <p class="muted">Devis gratuit et sans engagement, valable 30 jours. Réservation du créneau confirmée par devis signé + acompte.</p>
+  ${signBlock}
   <p class="legal">${DOC_LEGAL}</p>
-  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : ""}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form></p>` : ""}
+  ${shareBox}
+  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : ""}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form>${q.signed_key ? ` <a class="btn small ghost" href="/archive/q/${q.id}">Copie signée archivée</a>` : ""}</p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p></div>`);
 }
 function docInvoicePage(v, isAdmin) {
@@ -552,7 +612,7 @@ function docContractPage(c, signedView, isAdmin) {
 ${isAdmin && !c.signed_at ? `<div class="wrap"><div style="max-width:820px;margin:0 auto 1rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature à transmettre au client :</b>
     <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
     <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre contrat à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small ghost" href="/sign/${esc(c.token)}">Voir la page de signature</a></div></div>` : ""}
-${c.signed_at ? `<p class="wrap center" style="margin-bottom:1.6rem"><span class="card" style="display:inline-block;border-left:4px solid var(--acc)">Contrat signé par <b>${esc(c.signed_name)}</b> le ${esc((c.signed_at || "").slice(0, 16))} ✓</span></p>` : ""}
+${c.signed_at ? `<p class="wrap center" style="margin-bottom:1.6rem"><span class="card" style="display:inline-block;border-left:4px solid var(--acc)">Contrat signé par <b>${esc(c.signed_name)}</b> le ${esc((c.signed_at || "").slice(0, 16))} ✓ ${c.signed_key ? `<a class="btn small ghost" href="/archive/c/${c.id}">Copie signée archivée</a>` : ""}</span></p>` : ""}
 ${signedView ? `<div class="wrap"><form method="post" action="/sign/${c.token}" style="max-width:640px;margin:0 auto 2rem" class="card"><h3>Signature électronique</h3><p class="muted" style="margin-top:0">En application de l'article 1366 du Code civil, la saisie de votre nom complet accompagnée de la case à cocher ci-dessous vaut signature électronique.</p><label>Je soussigné(e), nom complet *</label><input name="signed_name" required placeholder="Prénom et nom"><p style="margin-top:.7rem"><label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:500"><input type="checkbox" name="accept" value="1" required style="width:auto;margin-top:.25rem"> J'ai lu l'intégralité du contrat et j'accepte ses conditions (dont l'acompte). Ma saisie du nom ci-dessus vaut signature.</label></p><p style="margin-top:.9rem"><button class="btn">Signer le contrat</button></p></form></div>` : ""}
 <p class="center" style="margin-bottom:2.4rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p>`);
 }
@@ -781,11 +841,16 @@ async function adminHome() {
 }
 
 async function adminUsers(msg) {
-  const users = await DB.prepare(`SELECT u.id, u.email, u.role, u.name, u.event_id, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
+  const users = await DB.prepare(`SELECT u.id, u.email, u.email2, u.phone, u.phone2, u.role, u.name, u.event_id, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC LIMIT 100`).all()).results;
   const rows = users.results.map(u => `
     <tr>
-      <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}</td>
+      <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}
+        ${u.role === "client" ? `<form method="post" action="/admin/client/${u.id}/contact" style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem;align-items:center">
+          <input name="email2" type="email" placeholder="2ᵉ e-mail (moitié)" value="${esc(u.email2 || "")}" style="width:auto;min-width:170px;padding:.25rem .45rem;font-size:.78rem">
+          <input name="phone" placeholder="tél. 1" value="${esc(u.phone || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
+          <input name="phone2" placeholder="tél. 2" value="${esc(u.phone2 || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
+          <button class="btn small ghost">Enregistrer</button></form>` : ""}</td>
       <td>${u.role === "admin" ? '<span class="badge">photographe</span>' : u.event_id ? `<span class="badge blue">client</span> <span class="muted">${esc(u.couple || "—")}</span>` : `<span class="badge" style="background:#b3402e">inscrit · non relié</span> <form method="post" action="/admin/client/${u.id}/attach" style="display:inline-flex;gap:.3rem;margin-left:.4rem"><select name="event_id" style="width:auto;padding:.2rem .4rem;font-size:.8rem">${events.map(ev2 => `<option value="${ev2.id}">${esc(ev2.couple)}</option>`).join("")}</select><button class="btn small">Relier</button></form>`}</td>
       <td style="text-align:right;white-space:nowrap">
         ${u.role === "client" ? `
@@ -800,7 +865,7 @@ async function adminUsers(msg) {
   ${msg ? `<div class="card" style="border-left:4px solid var(--acc)">${msg}</div>` : ""}
   <div class="card">
     <h3>Tous les comptes</h3>
-    <p class="muted" style="margin-top:0">Les clients se connectent avec cet e-mail + mot de passe. « Nouveau mot de passe » en genere un neuf que vous communiquez au client.</p>
+    <p class="muted" style="margin-top:0">Les clients se connectent avec leur e-mail (ou leur 2ᵉ e-mail s'ils sont deux sur le compte) + mot de passe. « Nouveau mot de passe » en genere un neuf que vous communiquez au client.</p>
     <table>
       <thead><tr><th>Compte</th><th>Rôle</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
@@ -943,10 +1008,10 @@ async function adminQuotes(q) {
 
 async function adminQuoteForm(q) {
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC`).all()).results;
-  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", event_date: "", venue: "", event_id: "", notes: "" };
+  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "" };
   if (q && q.get("copy")) {
     const src = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+q.get("copy")).first();
-    if (src) prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "" };
+    if (src) prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "" };
   }
   if (q && q.get("e")) prefill.event_id = q.get("e");
   let leadId = "";
@@ -963,27 +1028,51 @@ async function adminQuoteForm(q) {
     }
   }
   const evSel = `<select name="event_id"><option value="">— pas encore de dossier galerie —</option>${events.map(e => `<option value="${e.id}" ${String(prefill.event_id) === String(e.id) ? "selected" : ""}>${esc(e.couple)}</option>`).join("")}</select>`;
+  const expert = (prefill.items || []).length > 0;
+  const CK = (n, t, p) => `<label style="display:flex;gap:.5rem;align-items:center;font-weight:500;margin:.35rem 0"><input type="checkbox" name="${n}" value="1" style="width:auto">${t} <span class="muted">+ ${money(p)}</span></label>`;
+  const O = CATALOG[1].items;
   return layout("Nouveau devis", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <p><a href="/admin/devis">← Tous les devis</a></p>
   <div class="card"><h3>Nouveau devis</h3>
+    <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul.</p>
     <form method="post" action="/admin/devis/new">
       <div class="row">
-        <div><label>Nom du client *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
-        <div><label>E-mail</label><input name="client_email" type="email" value="${esc(prefill.client_email)}"></div>
-        <div><label>Téléphone</label><input name="client_phone" value="${esc(prefill.client_phone)}"></div>
+        <div><label>Nom des clients *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
+        <div><label>1ᵉʳ e-mail</label><input name="client_email" type="email" value="${esc(prefill.client_email)}"></div>
+        <div><label>2ᵉ e-mail</label><input name="client_email2" type="email" value="${esc(prefill.client_email2 || "")}"></div>
+      </div>
+      <div class="row">
+        <div><label>1ᵉʳ téléphone</label><input name="client_phone" value="${esc(prefill.client_phone)}"></div>
+        <div><label>2ᵉ téléphone</label><input name="client_phone2" value="${esc(prefill.client_phone2 || "")}"></div>
+        <div><label>Dossier galerie associé (facultatif)</label>${evSel}</div>
       </div>
       <div class="row">
         <div><label>Date du mariage / prestation</label><input name="event_date" type="date" value="${esc(prefill.event_date)}"></div>
         <div><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
-        <div><label>Dossier galerie associé (facultatif)</label>${evSel}</div>
+        <div><label>Km au-delà de 50 km (facultatif)</label><input name="km" type="number" min="0" max="2000" placeholder="0"></div>
       </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
-      ${builderHtml(prefill.items)}
+      <label style="margin-top:0">Votre formule</label>
+      <div class="row" style="margin-bottom:.6rem">
+        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="classique" style="width:auto" ${expert ? "" : "checked"}> Classique <span class="muted">995 €</span></label></div>
+        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="gold" style="width:auto"> GOLD <span class="muted">1 495 €</span></label></div>
+        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="" style="width:auto" ${expert ? "checked" : ""}> Je détaille moi-même (ci-dessous)</label></div>
+      </div>
+      <label>Options</label>
+      <div class="row">
+        <div>${CK("opt_borne", "Borne photo — 400 tirages (avec La Box à Souvenirs)", O[0].p)}${CK("opt_bornes", "Borne photo seule", O[1].p)}${CK("opt_seance", "Séance photo de couple (1 h)", O[2].p)}</div>
+        <div>${CK("opt_hd", "Toutes les photos en HD dans la galerie", O[3].p)}${CK("opt_hsup", "Heure supplémentaire le jour J", O[4].p)}</div>
+      </div>
+      <details ${expert ? "open" : ""} style="margin:1.1rem 0">
+        <summary style="cursor:pointer;font-weight:600">Ajuster les lignes manuellement</summary>
+        <div style="margin-top:.8rem">${builderHtml(prefill.items)}</div>
+      </details>
       ${leadId ? `<input type="hidden" name="lead" value="${leadId}">` : ""}
       <label>Notes affichées sur le devis (facultatif)</label><textarea name="notes" rows="2">${esc(prefill.notes || "")}</textarea>
-      <p style="margin-top:1rem"><button class="btn" name="save" value="brouillon">Enregistrer</button>
-      <button class="btn ghost" name="save" value="envoyé">Enregistrer &amp; marquer envoyé</button></p>
+      <p style="margin-top:.9rem"><label style="display:flex;gap:.5rem;align-items:center;font-weight:600"><input type="checkbox" name="make_contrat" value="1" style="width:auto"> Générer aussi le contrat et son lien de signature (tout se fait seul)</label></p>
+      <p style="margin-top:1rem"><button class="btn" name="save" value="envoyé">Créer le devis</button>
+      <button class="btn ghost" name="save" value="brouillon">Enregistrer en brouillon</button></p>
     </form>
   </div>
 </div>`, { nav: ADMIN_NAV, logout: true });
@@ -1445,8 +1534,11 @@ export default {
         if (String(f.pass).length < 8) return html(registerPage("Mot de passe trop court (8 caractères minimum)."), 400);
         const email = String(f.email).toLowerCase().trim();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return html(registerPage("Cette adresse e-mail semble invalide."), 400);
+        const as2 = await DB.prepare(`SELECT id FROM users WHERE lower(COALESCE(email2,''))=?`).bind(email).first();
+        if (as2) return html(registerPage("Cet e-mail est déjà rattaché au compte de votre moitié — utilisez plutôt la connexion."), 400);
         const salt = rnd(16);
-        let linked = await DB.prepare(`SELECT event_id FROM quotes WHERE lower(client_email)=? AND event_id IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(email).first();
+        let linked = await DB.prepare(`SELECT event_id FROM quotes WHERE (lower(client_email)=? OR lower(COALESCE(client_email2,''))=?) AND event_id IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(email, email).first();
+        if (!linked) linked = await DB.prepare(`SELECT event_id FROM contracts WHERE lower(client_email)=? AND event_id IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(email).first();
         if (!linked) linked = await DB.prepare(`SELECT event_id FROM invoices WHERE lower(client_email)=? AND event_id IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(email).first();
         try {
           const r = await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,'client',?,?)`)
@@ -1468,6 +1560,17 @@ export default {
         await setStep(DB, q.event_id, "devis", 1);
         return redirect("/espace");
       }
+      if (path === "/espace/coordonnees" && isPost) {
+        if (!s || s.role !== "client") return redirect("/");
+        const f = await formFields();
+        let e2 = String(f.email2 || "").toLowerCase().trim() || null;
+        if (e2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e2)) e2 = null;
+        if (e2 && e2 === String(s.user.email).toLowerCase()) e2 = null;
+        if (e2) { const clash = await DB.prepare(`SELECT id FROM users WHERE (lower(email)=? OR lower(COALESCE(email2,''))=?) AND id<>?`).bind(e2, e2, s.user.id).first(); if (clash) e2 = null; }
+        await DB.prepare(`UPDATE users SET email2=?, phone=?, phone2=? WHERE id=? AND role='client'`)
+          .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, s.user.id).run();
+        return redirect("/espace");
+      }
       if (path === "/espace/avis" && isPost) {
         if (!s || s.role !== "client" || !s.event) return redirect("/espace");
         const f = await formFields();
@@ -1482,10 +1585,47 @@ export default {
       if (m) {
         if (!s) return redirect("/");
         const id = +m[2];
-        const mine = (x) => s.role === "admin" || (s.event && x && (x.event_id === s.event.id || String(x.client_email || "").toLowerCase() === (s.user && s.user.email ? s.user.email.toLowerCase() : "§")));
+        const mine = (x) => s.role === "admin" || (s.event && x && x.event_id === s.event.id) || docMatchesUser(x, s.user);
         if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); return html(docQuotePage(x, s.role === "admin")); }
         if (m[1] === "f") { const v = await DB.prepare(`SELECT * FROM invoices WHERE id=?`).bind(id).first(); if (!v) return redirect("/admin/factures"); if (!mine(v)) return redirect("/espace"); return html(docInvoicePage(v, s.role === "admin")); }
         const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false, s.role === "admin"));
+      }
+      m = path.match(/^\/signq\/([A-Za-z0-9_-]{6,40})$/);
+      if (m) {
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
+        if (!q) return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce lien de signature n'existe plus — demandez-en un neuf à votre photographe.</div></div>`), 404);
+        if (q.signed_at) return html(docQuotePage(q, false));
+        if (q.status === "brouillon") return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce devis n'est pas encore envoyé — votre photographe va vous le transmettre.</div></div>`), 403);
+        const items = parseItems(q.items);
+        if (!isPost) {
+          return html(layout("Devis à signer", `${docHead("Devis à signer", `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, (q.created || "").slice(0, 10))}
+          ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue, q.client_email2, q.client_phone2)}
+          ${docItemsTable(items)}
+          <p class="tot">Total : ${money(itemsTotal(items))}</p>
+          ${q.notes ? `<p style="white-space:pre-wrap">${esc(q.notes)}</p>` : ""}
+          <p class="muted">Devis gratuit et sans engagement, valable 30 jours.</p>
+          <p class="legal">${DOC_LEGAL}</p></div>
+          <div class="wrap"><form method="post" action="/signq/${esc(q.token)}" style="max-width:640px;margin:0 auto 2rem" class="card"><h3>Signature du devis</h3><p class="muted" style="margin-top:0">En application de l'article 1366 du Code civil, la saisie de votre nom accompagnée de la case à cocher vaut signature électronique.</p><label>Je soussigné(e), nom complet *</label><input name="signed_name" required placeholder="Prénom et nom"><p style="margin-top:.7rem"><label style="display:flex;gap:.5rem;align-items:flex-start;font-weight:500"><input type="checkbox" name="accept" value="1" required style="width:auto;margin-top:.25rem"> J'ai lu ce devis et je l'accepte (« Bon pour accord »).</label></p><p style="margin-top:.9rem"><button class="btn">Signer le devis</button></p></form></div>`));
+        }
+        const f = await formFields();
+        if (!f.accept || !String(f.signed_name).trim()) return redirect(`/signq/${m[1]}`);
+        await DB.prepare(`UPDATE quotes SET status='signé', signed_name=?, signed_at=datetime('now') WHERE id=?`).bind(String(f.signed_name).trim().slice(0, 120), q.id).run();
+        await setStep(DB, q.event_id, "devis", 1);
+        const q2 = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(q.id).first();
+        const key = await archiveSignedDoc("q", q2, docQuotePage(q2, false));
+        if (key) await DB.prepare(`UPDATE quotes SET signed_key=? WHERE id=?`).bind(key, q.id).run();
+        return html(layout("Devis signé", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:520px;margin:0 auto"><h2>Devis signé ✓</h2><p>Merci ! Votre photographe est prévenu instantanément et réservera la date. La copie signée est rangée dans votre dossier, dans votre espace client.</p><p><a class="btn" href="/">Retour au portail</a></p></div></div>`));
+      }
+      m = path.match(/^\/archive\/(q|c)\/(\d+)$/);
+      if (m) {
+        if (!s) return redirect("/");
+        const id = +m[2];
+        const x = await DB.prepare(m[1] === "q" ? `SELECT * FROM quotes WHERE id=?` : `SELECT * FROM contracts WHERE id=?`).bind(id).first();
+        if (!x || !x.signed_key) return redirect(m[1] === "q" ? `/doc/q/${id}` : `/doc/c/${id}`);
+        if (s.role !== "admin" && !((s.event && x.event_id === s.event.id) || docMatchesUser(x, s.user))) return redirect("/espace");
+        const obj = await BUCKET.get(x.signed_key);
+        if (!obj) return redirect(m[1] === "q" ? `/doc/q/${id}` : `/doc/c/${id}`);
+        return new Response(obj.body, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
       m = path.match(/^\/sign\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
@@ -1496,9 +1636,13 @@ export default {
         const f = await formFields();
         if (!f.accept || !String(f.signed_name).trim()) return redirect(`/sign/${m[1]}`);
         await DB.prepare(`UPDATE contracts SET signed_name=?, signed_at=datetime('now') WHERE id=?`).bind(String(f.signed_name).trim().slice(0, 120), c.id).run();
-        if (c.quote_id) await DB.prepare(`UPDATE quotes SET status='signé' WHERE id=?`).bind(c.quote_id).run();
+        if (c.quote_id) await DB.prepare(`UPDATE quotes SET status='signé', signed_name=?, signed_at=datetime('now') WHERE id=?`).bind(String(f.signed_name).trim().slice(0, 120), c.quote_id).run();
         await setStep(DB, c.event_id, "devis", 1);
         await setStep(DB, c.event_id, "contrat", 1);
+        const c2 = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(c.id).first();
+        const key = await archiveSignedDoc("c", c2, docContractPage(c2, false, false));
+        if (key) await DB.prepare(`UPDATE contracts SET signed_key=? WHERE id=?`).bind(key, c.id).run();
+        if (c.quote_id) { const q2 = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(c.quote_id).first(); if (q2 && !q2.signed_key) { const k2 = await archiveSignedDoc("q", q2, docQuotePage(q2, false)); if (k2) await DB.prepare(`UPDATE quotes SET signed_key=? WHERE id=?`).bind(k2, q2.id).run(); } }
         return html(layout("Contrat signé", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:520px;margin:0 auto"><h2>Contrat signé ✓</h2><p>Merci ! Votre photographe est prévenu instantanément. Vous retrouverez ce contrat signé dans votre espace client.</p><p><a class="btn" href="/">Retour au portail</a></p></div></div>`));
       }
 
@@ -1757,17 +1901,45 @@ export default {
         if (path === "/admin/devis/nouveau") return html(await adminQuoteForm(url.searchParams));
         if (path === "/admin/devis/new" && isPost) {
           const f = await formFields();
-          const items = parseItems(f.items);
-          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, event_date, venue, items, total, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-            .bind(f.event_id ? +f.event_id : null, String(f.client_name).trim().slice(0, 120), String(f.client_email || "").toLowerCase().trim() || null, String(f.client_phone || "").slice(0, 30), f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), itemsTotal(items), f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null).run();
-          if (f.event_id && f.save === "envoyé") await setStep(DB, +f.event_id, "devis", 1);
-          if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(r.meta.last_row_id, +f.lead).run();
-          return redirect(`/doc/q/${r.meta.last_row_id}`);
+          let items;
+          if (f.express) {
+            items = [];
+            const fo = CATALOG[0].items[f.express === "gold" ? 1 : 0];
+            items.push({ l: fo.l, q: 1, p: fo.p });
+            const addOpt = (key, idx) => { if (f[key]) { const it = CATALOG[1].items[idx]; items.push({ l: it.l, q: 1, p: it.p }); } };
+            addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hd", 3); addOpt("opt_hsup", 4);
+            const km = Math.max(0, Math.min(2000, +f.km || 0));
+            if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
+          } else {
+            items = parseItems(f.items);
+            const km = Math.max(0, Math.min(2000, +f.km || 0));
+            if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
+          }
+          const em1 = String(f.client_email || "").toLowerCase().trim() || null;
+          const em2 = String(f.client_email2 || "").toLowerCase().trim() || null;
+          let evId = f.event_id ? +f.event_id : null;
+          if (!evId && (em1 || em2)) {
+            const owner = await DB.prepare(`SELECT event_id FROM users WHERE role='client' AND event_id IS NOT NULL AND (lower(email)=? OR lower(COALESCE(email2,''))=? OR lower(email)=? OR lower(COALESCE(email2,''))=?) LIMIT 1`)
+              .bind(em1 || "§", em1 || "§", em2 || "§", em2 || "§").first();
+            if (owner) evId = owner.event_id;
+          }
+          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), itemsTotal(items), f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12)).run();
+          const qid = r.meta.last_row_id;
+          if (evId && f.save === "envoyé") await setStep(DB, evId, "devis", 1);
+          if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(qid, +f.lead).run();
+          if (f.make_contrat) {
+            const c = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, address, event_date, venue, acompte_pct, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 30, JSON.stringify(items), itemsTotal(items), rnd(12)).run();
+            await DB.prepare(`UPDATE quotes SET status='contrat' WHERE id=?`).bind(qid).run();
+            return redirect(`/doc/c/${c.meta.last_row_id}`);
+          }
+          return redirect(`/doc/q/${qid}`);
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/status$/);
         if (m && isPost) {
           const f = await formFields();
-          const st = ["brouillon", "envoyé", "accepté", "signé", "refusé"].includes(f.status) ? f.status : "brouillon";
+          const st = ["brouillon", "envoyé", "accepté", "contrat", "signé", "refusé"].includes(f.status) ? f.status : "brouillon";
           const qq = await DB.prepare(`SELECT event_id FROM quotes WHERE id=?`).bind(+m[1]).first();
           await DB.prepare(`UPDATE quotes SET status=? WHERE id=?`).bind(st, +m[1]).run();
           if (st === "accepté" && qq) await setStep(DB, qq.event_id, "devis", 1);
@@ -1833,6 +2005,16 @@ export default {
         if (m && isPost) {
           const f = await formFields();
           await DB.prepare(`UPDATE users SET event_id=? WHERE id=? AND role='client'`).bind(+f.event_id || null, +m[1]).run();
+          return redirect("/admin/users");
+        }
+        m = path.match(/^\/admin\/client\/(\d+)\/contact$/);
+        if (m && isPost) {
+          const f = await formFields();
+          let e2 = String(f.email2 || "").toLowerCase().trim() || null;
+          if (e2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e2)) e2 = null;
+          if (e2) { const clash = await DB.prepare(`SELECT id FROM users WHERE (lower(email)=? OR lower(COALESCE(email2,''))=?) AND id<>?`).bind(e2, e2, +m[1]).first(); if (clash) e2 = null; }
+          await DB.prepare(`UPDATE users SET email2=?, phone=?, phone2=? WHERE id=? AND role='client'`)
+            .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, +m[1]).run();
           return redirect("/admin/users");
         }
 
