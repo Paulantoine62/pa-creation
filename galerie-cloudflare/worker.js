@@ -286,34 +286,34 @@ async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'C
 </body></html>`;
 }
 
-/* ============ Portail : trois portes d'entrée ============ */
+/* ============ Portail : invité + client en grand, photographe en discret ============ */
 function portalPage(msg) {
   return layout("Portail", `
-<section class="hero-login" style="min-height:88vh"><div class="wrap" style="position:relative;z-index:1;padding:2.5rem 1rem">
-  <div class="center" style="color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.6);margin-bottom:1.6rem">
-    <h1 style="color:#fff;font-size:2rem;margin:0">P.A. Création — vos espaces privés</h1>
-    <p style="opacity:.85">Choisissez votre porte d'entrée</p>
-  </div>
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem;max-width:1050px;margin:0 auto">
-    <div class="card">
-      <h3>Espace invité · Galerie photo</h3>
-      <p class="muted" style="margin-top:0">Vous êtes invité à un mariage ? Entrez le code remis par les mariés pour voir la galerie et télécharger les photos.</p>
-      <form method="post" action="/guest"><label>Code d'accès</label><input name="code" placeholder="Ex : K7X2MP" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700" required><p style="margin:.7rem 0 0"><button class="btn" style="width:100%">Ouvrir ma galerie</button></p></form>
+<section class="hero-login" style="min-height:88vh"><div class="wrap" style="position:relative;z-index:1;padding:3rem 1rem;display:flex;flex-direction:column;min-height:82vh">
+  ${msg ? `<p class="center" style="margin:0 0 1rem"><span class="card" style="display:inline-block;padding:.6rem 1.2rem;color:#b3402e;font-weight:600">${msg}</span></p>` : ""}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1.2rem;max-width:880px;margin:auto">
+    <div class="card" style="padding:2rem 1.8rem">
+      <h3 style="font-size:1.25rem;margin:0 0 .4rem">Vous êtes invité</h3>
+      <p class="muted" style="margin:0 0 1.1rem">Entrez le code que vous ont transmis les mariés.</p>
+      <form method="post" action="/guest"><input name="code" placeholder="Code d'accès" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700" required autocomplete="off"><p style="margin:.9rem 0 0"><button class="btn" style="width:100%">Accéder à la galerie</button></p></form>
     </div>
-    <div class="card">
-      <h3>Espace client</h3>
-      <p class="muted" style="margin-top:0">Votre galerie, vos devis, contrat et factures, l'avancement de votre prestation, WhatsApp direct.</p>
-      <form method="post" action="/login"><label>E-mail</label><input name="email" type="email" required><label>Mot de passe</label><input name="pass" type="password" required><p style="margin:.7rem 0 0"><button class="btn" style="width:100%">Se connecter</button></p></form>
-      <p class="center" style="margin:.7rem 0 0;font-size:.88rem">Nouveau client ? <a href="/register">Créer mon compte</a></p>
-    </div>
-    <div class="card">
-      <h3>Espace photographe</h3>
-      <p class="muted" style="margin-top:0">Réservé à P.A. Création : galerie, clients, devis, factures, contrats.</p>
-      <form method="post" action="/login"><label>E-mail</label><input name="email" type="email" required><label>Mot de passe</label><input name="pass" type="password" required><p style="margin:.7rem 0 0"><button class="btn" style="width:100%">Accéder à la console</button></p></form>
-      <p class="center" style="margin:.7rem 0 0;font-size:.88rem"><a href="/admin">Console directe</a></p>
+    <div class="card" style="padding:2rem 1.8rem">
+      <h3 style="font-size:1.25rem;margin:0 0 .4rem">Vous êtes client</h3>
+      <p class="muted" style="margin:0 0 1.1rem">Accédez à votre profil et à votre expérience.</p>
+      <form method="post" action="/login"><input name="email" type="email" placeholder="Votre e-mail" required autocomplete="username"><input name="pass" type="password" placeholder="Votre mot de passe" required autocomplete="current-password" style="margin-top:.6rem"><p style="margin:.9rem 0 0"><button class="btn" style="width:100%">Se connecter</button></p></form>
+      <p class="center" style="margin:.8rem 0 0;font-size:.86rem">Pas encore de compte ? <a href="/register">Créer mon accès</a></p>
     </div>
   </div>
-  ${msg ? `<p class="center" style="margin-top:1.4rem"><span class="card" style="display:inline-block;padding:.6rem 1.2rem;color:#b3402e;font-weight:600">${msg}</span></p>` : ""}
+  <p class="center" style="margin-top:auto;padding-top:1.6rem;font-size:.78rem;opacity:.75">
+    <details style="display:inline-block;text-align:left">
+      <summary style="cursor:pointer;opacity:.8">Espace photographe</summary>
+      <form method="post" action="/login" style="margin-top:.7rem">
+        <input name="email" type="email" placeholder="e-mail" required style="width:210px;padding:.35rem .6rem;font-size:.8rem" autocomplete="username">
+        <input name="pass" type="password" placeholder="mot de passe" required style="width:210px;padding:.35rem .6rem;font-size:.8rem;margin-top:.4rem" autocomplete="current-password">
+        <button class="btn small" style="margin-top:.4rem">Connexion</button>
+      </form>
+    </details>
+  </p>
 </div></section>`, { nav: "" });
 }
 
