@@ -66,6 +66,7 @@ const cookieHeader = (val, maxAge = SESSION_HOURS * 3600) =>
   `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
+const html = (body, status = 200) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8" } });
 const redirect = (to, cookie) => new Response(null, { status: 302, headers: { Location: to, ...(cookie ? { "Set-Cookie": cookie } : {}) } });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -461,7 +462,7 @@ export default {
       if (path === "/login" && isPost) {
         const f = await formFields();
         const u = await login(env, f.email, f.pass);
-        if (!u) return new Response(loginPage("E-mail ou mot de passe incorrect."), { status: 401 });
+        if (!u) return html(loginPage("E-mail ou mot de passe incorrect."), 401);
         const token = await signToken(env, { u: u.id, r: u.role });
         return redirect(u.role === "admin" ? "/admin" : "/galerie", cookieHeader(token));
       }
@@ -470,13 +471,13 @@ export default {
         const f = await formFields();
         const code = String(f.code || "").trim().toUpperCase();
         const ev = code ? await DB.prepare(`SELECT * FROM events WHERE guest_code=? AND active=1`).bind(code).first() : null;
-        if (!ev) return new Response(loginPage("Code invalide ou galerie fermée."), { status: 401 });
+        if (!ev) return html(loginPage("Code invalide ou galerie fermée."), 401);
         return redirect("/galerie", cookieHeader(await signToken(env, { g: ev.id })));
       }
 
       /* ---------- Galerie ---------- */
       if (path === "/") {
-        if (!s) return new Response(loginPage());
+        if (!s) return html(loginPage());
         if (s.role === "admin") return redirect("/admin");
         return new Response(await galleryPage(s, s.role === "guest" ? "guest" : "client"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
@@ -640,7 +641,7 @@ export default {
           try {
             await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,?,?,'client')`)
               .bind(String(f.email).toLowerCase().trim(), salt, await pbkdf2(f.pass, salt), +f.event_id, f.name || null).run();
-          } catch { return new Response(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), { status: 400 }); }
+          } catch { return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400); }
           return redirect(`/admin/event/${f.event_id}`);
         }
         m = path.match(/^\/admin\/client\/(\d+)\/delete$/);
