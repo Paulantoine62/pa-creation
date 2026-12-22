@@ -17,6 +17,11 @@ database_id = "bb8d35b3-4f08-4d50-8b4c-206b2379e9aa"
 binding = "BUCKET"
 bucket_name = "pa-galerie"
 
+# --- Domaine personnalise de la galerie (DNS cree automatiquement par Cloudflare) ---
+routes = [
+  { pattern = "galerie.pacreation.fr", custom_domain = true }
+]
+
 [vars]
 ADMIN_EMAIL = "contact.pacreation@gmail.com"
 

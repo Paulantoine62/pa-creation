@@ -102,7 +102,15 @@ a { color: var(--accent-dark); }
 }
 .nav-toggle span { display: block; width: 26px; height: 2.5px; background: var(--ink); margin: 5px 0; transition: .2s; }
 
-@media (max-width: 960px) {
+/* Largeurs moyennes : menu un peu plus dense pour garder les 7 liens sur une ligne */
+@media (max-width: 1200px) {
+  .nav { gap: .9rem; }
+  .nav a:not(.btn) { font-size: .86rem; white-space: nowrap; }
+  .nav .btn { padding-left: .9rem; padding-right: .9rem; }
+  .brand__name { font-size: 1.12rem; }
+  .brand img { width: 40px; height: 40px; }
+}
+@media (max-width: 1080px) {
   .nav-toggle { display: block; }
   .nav {
     position: absolute; top: 100%; left: 0; right: 0;
