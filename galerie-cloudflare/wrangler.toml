@@ -10,7 +10,7 @@ compatibility_date = "2025-06-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "pa-galerie-db"
-database_id = "REMPLACER_APRES_CREATION"
+database_id = "bb8d35b3-4f08-4d50-8b4c-206b2379e9aa"
 
 # --- Stockage photos R2 (10 Go gratuits, sans frais de trafic) ---
 [[r2_buckets]]

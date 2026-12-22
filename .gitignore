@@ -11,3 +11,4 @@ node_modules/
 .wrangler/
 .DS_Store
 Thumbs.db
+galerie-cloudflare/.secrets-local.txt

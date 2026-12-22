@@ -29,13 +29,14 @@ function rnd(n) {
 async function pbkdf2(pass, salt) {
   const key = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt: enc.encode(salt), iterations: 120000, hash: "SHA-256" }, key, 256);
+    { name: "PBKDF2", salt: enc.encode(salt), iterations: 100000, hash: "SHA-256" }, key, 256);
   return b64(bits);
 }
 
 async function hmac(secret, data) {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return (await crypto.subtle.sign("HMAC", key, enc.encode(data))).then(b64);
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(data));
+  return b64(sig);
 }
 
 async function signToken(env, payload) {
@@ -80,7 +81,7 @@ const INIT_SQL = [
 let dbReady = false;
 async function ensureDb(env) {
   if (dbReady) return;
-  await env.DB.batch(INIT_SQL);
+  await env.DB.batch(INIT_SQL.map(sql => env.DB.prepare(sql)));
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
