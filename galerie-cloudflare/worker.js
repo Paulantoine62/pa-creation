@@ -220,7 +220,7 @@ td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 <span class="spacer"></span>${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : ""}
 </div></header>
 ${body}
-<footer style="border-top:1px solid var(--line);padding:1rem;text-align:center;font-size:.8rem" class="muted"><a href="/legal">Mentions légales &amp; confidentialité</a> · 🔒 SSL · Hébergement UE</footer>
+<footer style="border-top:1px solid var(--line);padding:1rem;text-align:center;font-size:.8rem" class="muted"><a href="/legal">Mentions légales &amp; confidentialité</a> · SSL · Hébergement UE</footer>
 <div id="toast"></div>
 <script>
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2600)}
@@ -249,7 +249,7 @@ function loginPage(msg) {
     <p style="margin-top:1rem"><button class="btn" type="submit">Accéder aux photos</button></p>
   </form>
   <p class="muted" style="margin-top:1rem">Besoin d'aide ? <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a></p>
-  <p class="muted" style="font-size:.8rem;margin:.6rem 0 0">🔒 Échanges chiffrés (SSL) · mots de passe hachés · photos stockées en Union européenne · <a href="/legal">mentions &amp; confidentialité</a></p>
+  <p class="muted" style="font-size:.8rem;margin:.6rem 0 0">Échanges chiffrés (SSL) · mots de passe hachés · photos stockées en Union européenne · <a href="/legal">mentions &amp; confidentialité</a></p>
 </div></section>
 <script>function tab(n){document.getElementById('f1').style.display=n===1?'':'none';document.getElementById('f2').style.display=n===2?'':'none';document.getElementById('tb1').classList.toggle('on',n===1);document.getElementById('tb2').classList.toggle('on',n===2)}</script>`);
 }
@@ -337,8 +337,8 @@ async function galleryPage(s, mode) {
     <div class="counters">
       ${ev.quota_album ? `<span class="badge" id="c-album">Album : ${selAlbum.size} / ${ev.quota_album}</span>` : ""}
       ${ev.quota_tirages ? `<span class="badge blue" id="c-tirages">Tirages : ${selTir.size} / ${ev.quota_tirages}</span>` : ""}
-      ${canDL ? `<a class="btn small" href="/zip?which=selection">⬇ Télécharger ma sélection</a>` : ""}
-    </div>` : (canDL && mode === "guest" ? `<a class="btn" href="/zip?which=all">⬇ Tout télécharger (ZIP)</a>` : "");
+      ${canDL ? `<a class="btn small" href="/zip?which=selection">Télécharger ma sélection</a>` : ""}
+    </div>` : (canDL && mode === "guest" ? `<a class="btn" href="/zip?which=all">Tout télécharger (ZIP)</a>` : "");
 
   return layout(ev.couple, `
 <div class="wrap" style="padding-top:1.6rem;padding-bottom:3rem">
@@ -351,9 +351,9 @@ async function galleryPage(s, mode) {
   ${ev.welcome ? `<div class="welcome">${esc(ev.welcome)}</div>` : ""}
   ${mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0) ? `
   <div id="pop"><div class="box">
-    <h2>Bonjour ${esc((s.user && s.user.name) || ev.couple)} 👋</h2>
+    <h2>Bonjour ${esc((s.user && s.user.name) || ev.couple)}</h2>
     <p>Le plus beau moment est arrivé&nbsp;: <b>choisissez vos photos préférées&nbsp;!</b></p>
-    <p>${ev.quota_album > 0 ? `<span class="obj">📖 ${ev.quota_album} photos pour l'album</span>` : ""}${ev.quota_tirages > 0 ? `<span class="obj">🖼 ${ev.quota_tirages} pour les tirages</span>` : ""}</p>
+    <p>${ev.quota_album > 0 ? `<span class="obj">${ev.quota_album} photos pour l'album</span>` : ""}${ev.quota_tirages > 0 ? `<span class="obj">${ev.quota_tirages} pour les tirages</span>` : ""}</p>
     <p class="muted">Touchez les boutons «&nbsp;Album&nbsp;» / «&nbsp;Tirages&nbsp;» directement sur les photos — tout est enregistré automatiquement, vous pouvez revenir quand vous voulez.</p>
     <p style="margin:1rem 0 0"><button class="btn" id="popok">C'est parti&nbsp;!</button></p>
   </div></div>
@@ -547,7 +547,7 @@ async function adminEvent(id, q) {
     <p class="muted" style="margin-top:0">Choisissez la <b>photo de couverture</b> (elle habille le haut de la galerie) :</p>
     ${nPreview ? `<div class="covergrid">${photos.filter(p => p.preview_key).slice(0, 60).map(p => `<form method="post" action="/admin/event/${id}/cover"><button name="photoId" value="${p.id}" class="${e.cover_photo_id === p.id ? "on" : ""}" title="Choisir cette photo"><img src="/p/${p.id}/preview" alt=""></button></form>`).join("")}</div>` : `<p class="muted">Aucun aperçu envoyé pour l'instant — envoyez d'abord les aperçus, puis choisissez la couverture.</p>`}
     <p style="margin-top:1rem">
-      ${e.published ? `<form method="post" action="/admin/event/${id}/unpublish" style="display:inline"><button class="btn ghost">Retirer de la publication</button></form>` : `<form method="post" action="/admin/event/${id}/publish" style="display:inline"><button class="btn">🌐 Publier la galerie</button></form> <span class="muted">(couverture obligatoire)</span>`}
+      ${e.published ? `<form method="post" action="/admin/event/${id}/unpublish" style="display:inline"><button class="btn ghost">Retirer de la publication</button></form>` : `<form method="post" action="/admin/event/${id}/publish" style="display:inline"><button class="btn">Publier la galerie</button></form> <span class="muted">(couverture obligatoire)</span>`}
     </p>
     ${e.published ? `
     <div style="margin-top:1rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem">
@@ -673,7 +673,7 @@ async function adminEvent(id, q) {
     <h3>Sélections des clients</h3>
     <p>Album : <b>${nAlbum.n}</b> · Tirages : <b>${nTir.n}</b>
       &nbsp; <a class="btn small ghost" href="/export/${id}.csv">Exporter CSV</a>
-      ${photos.some(p => p.original_key) ? `<a class="btn small" href="/zip?which=all&event=${id}">⬇ ZIP tous les originaux</a>` : ""}
+      ${photos.some(p => p.original_key) ? `<a class="btn small" href="/zip?which=all&event=${id}">ZIP tous les originaux</a>` : ""}
     </p>
   </div>
 </div>
