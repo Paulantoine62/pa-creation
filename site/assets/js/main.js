@@ -133,3 +133,27 @@
     '<span>WhatsApp</span>';
   document.body.appendChild(wa);
 })();
+
+/* ---------- Ecran de chargement « bocal » : le logo se remplit comme on remplirait un bocal ---------- */
+(function () {
+  var jar = document.getElementById("pa-jar");
+  if (!jar || jar.dataset.go) return;
+  jar.dataset.go = "1";
+  var fill = jar.querySelector(".pa-jar__fill"), p = 6, t0 = Date.now(), fin = false;
+  function set(v) { fill.style.setProperty("--p", v + "%"); }
+  function done() {
+    if (fin) return; fin = true;
+    clearInterval(iv); set(100);
+    setTimeout(function () {
+      jar.classList.add("pa-jar--hide");
+      setTimeout(function () { jar.remove(); }, 520);
+    }, 260);
+  }
+  var iv = setInterval(function () {
+    p = Math.min(92, p + Math.max(1, (93 - p) * 0.05) + 0.7);
+    set(p);
+    if (Date.now() - t0 > 5000) done(); // securite : jamais plus de 5 s
+  }, 70);
+  if (document.readyState === "complete") setTimeout(done, 350);
+  else window.addEventListener("load", function () { setTimeout(done, 300); });
+})();

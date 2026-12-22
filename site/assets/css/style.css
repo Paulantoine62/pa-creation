@@ -511,3 +511,16 @@ h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.18; }
 .site-footer { background: #171310; color: #cbbfae; }
 .site-footer a { color: #e6dccb; }
 .footer-bottom { border-top-color: rgba(255,255,255,.08); }
+
+/* ---------- V4 : ecran de chargement « bocal » ---------- */
+#pa-jar{position:fixed;inset:0;z-index:9999;background:#faf6f0;display:grid;place-items:center;transition:opacity .45s ease}
+.pa-jar__logo{position:relative;width:132px;height:132px;background:#e9dfcd;overflow:hidden;
+  -webkit-mask:url(../img/logo-diaphragme.png) center/contain no-repeat;mask:url(../img/logo-diaphragme.png) center/contain no-repeat}
+.pa-jar__fill{position:absolute;left:-12%;right:-12%;bottom:-4px;height:var(--p,0%);border-radius:44% 48% 0 0/16% 16% 0 0;
+  background:linear-gradient(180deg,#dcbb7c 0%,#c9a24b 55%,#a9843c 100%);transition:height .35s cubic-bezier(.4,0,.2,1)}
+.pa-jar--hide{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.pa-jar__fill{transition:none}}
+/* ---------- V4 : portrait plus discret ---------- */
+.duo > img{max-width:330px;margin:0 auto;justify-self:center;border-radius:6px;box-shadow:0 14px 40px rgba(38,34,30,.14)}
+/* ---------- V4 : rendu plus fluide ---------- */
+.section{content-visibility:auto;contain-intrinsic-size:auto 620px}
