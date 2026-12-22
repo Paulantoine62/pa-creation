@@ -416,6 +416,8 @@ a { color: var(--accent-dark); }
   transition: border-color .15s ease, color .15s ease;
 }
 .lang-switch:hover { border-color: var(--accent); color: var(--accent); }
+.lang-switch svg { width: 30px; height: 20px; display: block; }
+.lang-switch { padding: .3rem .55rem; margin-left: .5rem; }
 
 /* ---------- Optimisations telephones ---------- */
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 86px; }
