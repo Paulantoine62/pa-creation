@@ -82,6 +82,7 @@ const INIT_SQL = [
   `CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER, client_name TEXT, client_email TEXT, event_date TEXT, venue TEXT, items TEXT DEFAULT '[]', total REAL DEFAULT 0, status TEXT DEFAULT 'brouillon', created TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, k TEXT NOT NULL, done INTEGER DEFAULT 0, done_at TEXT, UNIQUE (event_id, k))`,
   `CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER, stars INTEGER DEFAULT 5, text TEXT, created TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, phone TEXT, ev_date TEXT, place TEXT, msg TEXT, status TEXT DEFAULT 'nouveau', devis_id INTEGER, event_id INTEGER, created TEXT DEFAULT (datetime('now')), ip TEXT)`,
 ];
 
 /* Catalogue maison (aligné sur la page tarifs du site) — sert aux devis & factures */
@@ -437,7 +438,7 @@ function docInvoicePage(v, isAdmin) {
   ${docClientBlock(v.client_name, v.client_email, "", v.event_date, v.venue)}
   ${docItemsTable(items)}
   <p class="tot">Total : ${money(itemsTotal(items))}</p>
-  <p class="muted">À régler à réception. Acompte de 30 % à la signature du contrat, solde le jour de la prestation.</p>
+  <p class="muted">À régler à réception. Acompte de 30 % à la signature du contrat, solde avant la remise des photos.</p>
   <p class="legal">${DOC_LEGAL}</p>
   ${isAdmin ? `<p class="no-print" style="margin-top:1.2rem"><form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyée"><button class="btn small ghost">Marquer envoyée</button></form> <form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="acompte"><button class="btn small ghost">Acompte reçu</button></form> <form method="post" action="/admin/factures/${v.id}/status" style="display:inline"><input type="hidden" name="status" value="payée"><button class="btn small">Marquer payée</button></form></p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/factures" : "/espace"}">← Retour</a></p></div>`);
@@ -450,7 +451,7 @@ function docContractPage(c, signedView) {
   <p class="tot">Total : ${money(itemsTotal(items))}</p>
   <div style="font-size:.9rem;line-height:1.6">
   <p><b>1. Objet</b> — La prestation photographique détaillée ci-dessus sera réalisée le ${esc(c.event_date || "jour convenu")}${c.venue ? " à " + esc(c.venue) : ""}.</p>
-  <p><b>2. Réservation</b> — La réservation du créneau est confirmée par la signature du présent contrat et le versement d'un acompte de 30 % du montant total. Le solde est réglé au plus tard le jour de la prestation.</p>
+  <p><b>2. Réservation</b> — La réservation du créneau est confirmée par la signature du présent contrat et le versement d'un acompte de 30 % du montant total. Le solde est réglé au plus tard avant la remise des photos.</p>
   <p><b>3. Livraison</b> — Les photos sont livrées en haute définition dans une galerie privée en ligne, accessible aux clients et à leurs proches.</p>
   <p><b>4. Signature électronique</b> — La saisie du nom complet ci-dessous, accompagnée de la case à cocher, vaut signature au sens de l'article 1366 du Code civil.</p>
   </div>
@@ -731,7 +732,7 @@ async function adminAccount(msg, uid) {
 }
 
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -1243,6 +1244,7 @@ export default {
         return redirect("/galerie", cookieHeader(await signToken(env, { g: ev.id })));
       }
 
+      let m;
       /* ---------- Inscription & espace client ---------- */
       if (path === "/register" && !isPost) return html(registerPage());
       if (path === "/register" && isPost) {
@@ -1313,7 +1315,7 @@ export default {
       }
 
       /* ---------- Médias (contrôle d'accès strict) ---------- */
-      let m = path.match(/^\/p\/(\d+)\/(preview|download)$/);
+      m = path.match(/^\/p\/(\d+)\/(preview|download)$/);
       if (m) {
         if (!s) return redirect("/");
         const p = await DB.prepare(`SELECT * FROM photos WHERE id=?`).bind(+m[1]).first();
