@@ -167,6 +167,15 @@ h1,h2,h3{letter-spacing:.01em}
 .f-cat.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .secat{font-size:1.05rem;letter-spacing:.12em;text-transform:uppercase;color:var(--acc2);margin:1.6rem 0 .7rem;display:flex;align-items:center;gap:.7rem}
 .secat::after{content:"";flex:1;height:1px;background:var(--line)}
+.tabs{display:flex;gap:.5rem;flex-wrap:wrap;margin:0 0 1.2rem;border-bottom:1px solid var(--line);padding-bottom:.8rem}
+.tabs button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.45rem 1.15rem;font-weight:700;font-size:.84rem;cursor:pointer;letter-spacing:.02em}
+.tabs button:hover{border-color:var(--acc)}
+.tabs button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.tabpanel[hidden]{display:none}
+.pmanwrap{display:block}
+.psec{margin-bottom:.4rem}
+.pcathead{font-size:.92rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2);margin:1.1rem 0 .5rem;display:flex;gap:.5rem;align-items:baseline}
+.chip-cat .cc{background:var(--ink);color:#fff;border-radius:999px;font-size:.68rem;padding:.05rem .45rem;margin-left:.2rem}
 #pop{position:fixed;inset:0;background:rgba(35,28,22,.58);z-index:70;display:flex;align-items:center;justify-content:center;padding:1rem}
 #pop .box{background:#fff;max-width:440px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 #pop h2{font-size:1.35rem;margin:0 0 .5rem}
@@ -509,9 +518,30 @@ async function adminEvent(id, q) {
   const nOriginal = photos.filter(p => p.original_key).length;
 
   const code = e.guest_code || rnd(6).toUpperCase();
+  const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}<span class="pcat">${esc(p.categorie || "—")}</span></div>`;
+  const catList = PHOTO_CATS.slice();
+  photos.forEach(p => { const c = p.categorie; if (c && catList.indexOf(c) === -1) catList.push(c); });
+  catList.push("");
+  const pmanHtml = catList.map(c => {
+    const ps = photos.filter(p => (p.categorie || "") === c).slice(0, 400);
+    if (!ps.length) return "";
+    return `<div class="psec"><div class="pcathead">${esc(c || "À classer")} <span class="muted" style="font-weight:400">${ps.length}</span></div><div class="pman">${ps.map(cellHtml).join("")}</div></div>`;
+  }).join("");
   return layout(e.couple, `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
   <p><a href="/admin">← Tous les événements</a></p>
+  <div style="display:flex;align-items:baseline;gap:.8rem;flex-wrap:wrap;margin:.2rem 0 1rem">
+    <h2 style="margin:0;font-size:1.5rem">${esc(e.couple)}</h2>
+    <span class="muted">${photos.length} photo(s)</span>
+    ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon</span>`}
+  </div>
+  <div class="tabs" id="tabs">
+    <button data-t="photos">Photos</button>
+    <button data-t="reglages">Réglages</button>
+    <button data-t="publication">Publication</button>
+    <button data-t="clients">Clients &amp; sélections</button>
+  </div>
+  <div class="tabpanel" data-panel="reglages">
   <div class="card">
     <h3>Réglages — ${esc(e.couple)}</h3>
     <form method="post" action="/admin/event/${id}/save">
@@ -539,7 +569,9 @@ async function adminEvent(id, q) {
       <button class="btn danger" formaction="/admin/event/${id}/delete" onclick="return confirm('Supprimer cet événement, ses photos et sélections ? (les fichiers R2 se suppriment via Cyberduck)')">Supprimer</button></p>
     </form>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="publication">
   <div class="card">
     <h3>Publication ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon — invisible pour les clients</span>`}</h3>
     ${q && q.get("err") === "cover" ? `<p style="color:#b3402e;font-weight:600">Il faut d'abord choisir une photo de couverture (cliquez sur l'une des vignettes ci-dessous).</p>` : ""}
@@ -557,13 +589,15 @@ async function adminEvent(id, q) {
       ${e.guest_code ? `<a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Votre galerie photo privée est en ligne : " + ORIGIN + "/ (code daccès : " + e.guest_code + ")")}">Envoyer par WhatsApp</a>` : ""}
     </div>` : ""}
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="photos">
   <div class="card">
     <h3>Photos (${nPreview} aperçus / ${nOriginal} originaux) — classement par étapes de la journée</h3>
     <p class="muted" style="margin-top:0"><b>Comment classer :</b> tracez un <b>rectangle avec la souris</b> sur les photos pour les sélectionner (bordure dorée), puis <b>glissez-les sur une étape</b> ci-dessous — ou sélectionnez au clic, puis menu « déplacer vers ». Tout est enregistré immédiatement, <b>brouillon compris</b> (rien à publier pour sauvegarder).</p>
     <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0">
-      ${PHOTO_CATS.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Déposer les photos sélectionnées ici">${esc(c)}</button>`).join("")}
-      <button type="button" class="chip-cat" data-cat="" title="Retirer la catégorie">— Sans catégorie</button>
+      ${PHOTO_CATS.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Cliquer = classer la sélection ici · ou glisser-déposer les photos dessus">${esc(c)} <span class="cc">${photos.filter(p => (p.categorie || "") === c).length}</span></button>`).join("")}
+      <button type="button" class="chip-cat" data-cat="" title="Retirer la catégorie">— Sans catégorie <span class="cc">${photos.filter(p => !p.categorie).length}</span></button>
     </div>
     <div class="selbar" id="selbar" style="display:none">
       <b><span id="selcount">0</span> photo(s) sélectionnée(s)</b>
@@ -572,8 +606,8 @@ async function adminEvent(id, q) {
       <select id="selcatsel"><option value="">— choisir une étape —</option>${PHOTO_CATS.map(c => `<option>${esc(c)}</option>`).join("")}</select>
       <button type="button" class="btn small" id="selgo">Appliquer</button>
     </div>
-    <div class="pman" id="pman">${photos.slice(0, 400).map(p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}<span class="pcat">${esc(p.categorie || "—")}</span></div>`).join("")}</div>
-    ${photos.length > 400 ? `<p class="muted">Affichage des 400 premières sur ${photos.length} — triez-les par étape, le reste suivra au rafraîchissement.</p>` : ""}
+    <div class="pmanwrap" id="pman">${pmanHtml}</div>
+    ${photos.length > 400 ? `<p class="muted">Affichage limité à 400 photos par étape — les autres restent classables par menu.</p>` : ""}
     <script>
     (function () {
       var grid = document.getElementById('pman'); if (!grid) return;
@@ -589,6 +623,13 @@ async function adminEvent(id, q) {
         }
         cnt.textContent = count();
         selbar.style.display = count() ? 'flex' : 'none';
+        var chipsC = document.querySelectorAll('.chip-cat');
+        for (var ci = 0; ci < chipsC.length; ci++) {
+          var cc = chipsC[ci].dataset.cat, k = 0;
+          for (var cj = 0; cj < cells.length; cj++) if (cells[cj].dataset.cat === cc) k++;
+          var s = chipsC[ci].querySelector('.cc');
+          if (s) s.textContent = k;
+        }
       }
       function toggle(id) { sel[id] ? delete sel[id] : sel[id] = 1; refresh(); }
       grid.addEventListener('click', function (e) { var c = e.target.closest('.pcell'); if (c) toggle(c.dataset.id); });
@@ -654,7 +695,9 @@ async function adminEvent(id, q) {
       <div class="bar" id="upbar"><i></i></div>
     </form>
   </div>
+  </div>
 
+  <div class="tabpanel" data-panel="clients">
   <div class="card">
     <h3>Comptes clients (${clients.results.length})</h3>
     ${clients.results.length ? `<table><tr><th>E-mail</th><th>Prénoms affichés («&nbsp;Bonjour…&nbsp;»)</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}</td><td><form method="post" action="/admin/client/${c.id}/rename" style="display:flex;gap:.4rem;align-items:center"><input name="name" value="${esc(c.name || "")}" placeholder="Jeanne & Rémi" style="max-width:190px"><button class="btn ghost small">OK</button></form></td><td style="text-align:right;white-space:nowrap"><form method="post" action="/admin/client/${c.id}/reset" style="display:inline" onsubmit="return confirm('Nouveau mot de passe pour ${esc(c.email)} ?')"><button class="btn ghost small">Nouveau mot de passe</button></form> <form method="post" action="/admin/client/${c.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
@@ -676,7 +719,23 @@ async function adminEvent(id, q) {
       ${photos.some(p => p.original_key) ? `<a class="btn small" href="/zip?which=all&event=${id}">ZIP tous les originaux</a>` : ""}
     </p>
   </div>
+  </div>
 </div>
+<script>
+(function () {
+  var tabs = document.querySelectorAll('#tabs button'), panels = document.querySelectorAll('.tabpanel');
+  function show(t) {
+    for (var i = 0; i < tabs.length; i++) tabs[i].classList.toggle('on', tabs[i].dataset.t === t);
+    for (var j = 0; j < panels.length; j++) panels[j].hidden = panels[j].dataset.panel !== t;
+    try { localStorage.setItem('tab-${id}', t); } catch (e) { }
+  }
+  var saved = 'photos';
+  try { saved = localStorage.getItem('tab-${id}') || 'photos'; } catch (e) { }
+  if (!document.querySelector('[data-panel="' + saved + '"]')) saved = 'photos';
+  for (var i = 0; i < tabs.length; i++) (function (b) { b.onclick = function () { show(b.dataset.t); }; })(tabs[i]);
+  show(saved);
+})();
+</script>
 <script>
 document.getElementById('upbtn').onclick=async()=>{
   const files=document.getElementById('upfiles').files;
