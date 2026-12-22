@@ -96,16 +96,20 @@
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var d = new FormData(form);
+      var isEn = (document.documentElement.lang || "fr").indexOf("en") === 0;
+      var L = isEn
+        ? ["Names of the couple: ", "Phone: ", "Email: ", "Wedding date: ", "City or venue: "]
+        : ["Prénoms des futurs mariés : ", "Téléphone : ", "E-mail : ", "Date du mariage : ", "Ville ou lieu : "];
       var lines = [
-        "Prénoms des futurs mariés : " + (d.get("noms") || "—"),
-        "Téléphone : " + (d.get("tel") || "—"),
-        "E-mail : " + (d.get("email") || "—"),
-        "Date du mariage : " + (d.get("date") || "—"),
-        "Ville ou lieu : " + (d.get("lieu") || "—"),
+        L[0] + (d.get("noms") || "—"),
+        L[1] + (d.get("tel") || "—"),
+        L[2] + (d.get("email") || "—"),
+        L[3] + (d.get("date") || "—"),
+        L[4] + (d.get("lieu") || "—"),
         "",
         d.get("message") || ""
       ];
-      var subject = "Demande de devis mariage — " + (d.get("noms") || "P.A. Création");
+      var subject = (isEn ? "Wedding quote request — " : "Demande de devis mariage — ") + (d.get("noms") || "P.A. Création");
       window.location.href = "mailto:" + CONTACT_EMAIL +
         "?subject=" + encodeURIComponent(subject) +
         "&body=" + encodeURIComponent(lines.join("\n"));
