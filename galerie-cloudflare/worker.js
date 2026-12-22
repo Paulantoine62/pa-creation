@@ -260,7 +260,7 @@ function legalPage() {
   <div class="card">
     <h3>Mentions légales</h3>
     <p><b>P.A. Création</b> — entreprise individuelle de photographie, Paul Antoine, Saint-Omer (62), France.<br>
-    E-mail : <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> · Tél / WhatsApp : 06 72 51 52 68 · SIRET : [à compléter].</p>
+    E-mail : <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> · Tél / WhatsApp : 06 72 51 52 68 · SIRET : 909 041 378 00011.</p>
     <p>Hébergement de cette galerie : Cloudflare Inc. — exécution et stockage sur centres de données de l'<b>Union européenne</b>. Site vitrine : GitHub Pages.</p>
     <p>Photographies : © P.A. Création — toute reproduction ou diffusion sans accord écrit est interdite (Code de la propriété intellectuelle). Les fichiers livrés sont cédés pour usage privé uniquement.</p>
   </div>
