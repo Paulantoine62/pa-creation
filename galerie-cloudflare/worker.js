@@ -653,6 +653,7 @@ async function env_Photos(eventId) {
 
 async function adminHome() {
   const events = await DB.prepare(`SELECT * FROM events ORDER BY active DESC, wedding_date DESC, id DESC`).all();
+  const nDemandes = (await DB.prepare(`SELECT COUNT(*) n FROM leads WHERE status IN ('nouveau','rappel')`).first()).n;
   const cards = events.results.map(e => `
     <div class="card">
       <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
@@ -668,6 +669,7 @@ async function adminHome() {
     </div>`).join("");
   return layout("Tableau de bord", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
+  ${nDemandes ? `<div class="card" style="border-left:4px solid var(--acc);display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><b>${nDemandes} demande${nDemandes > 1 ? "s" : ""} de devis à traiter</b><span class="muted">reçues via le formulaire du site</span><a class="btn small" style="margin-left:auto" href="/admin/demandes">Ouvrir les demandes</a></div>` : ""}
   <div class="card">
     <h3>Nouvel événement</h3>
     <form method="post" action="/admin/event/new">
@@ -790,6 +792,33 @@ function builderHtml(items) {
   </script>`;
 }
 
+async function adminLeads() {
+  const rows = (await DB.prepare(`SELECT l.*, q.status AS devis_status FROM leads l LEFT JOIN quotes q ON q.id = l.devis_id ORDER BY CASE l.status WHEN 'nouveau' THEN 0 WHEN 'rappel' THEN 1 WHEN 'devis' THEN 2 WHEN 'client' THEN 3 ELSE 4 END, l.id DESC LIMIT 300`).all()).results;
+  const table = rows.length ? rows.map(l => {
+    const digits = String(l.phone || "").replace(/[^+\d]/g, "");
+    const waN = digits.startsWith("0") ? "33" + digits.slice(1) : digits;
+    const waTxt = encodeURIComponent("Bonjour " + String(l.name || "").split(" ")[0] + ", c'est Paul de P.A. Création, suite à votre demande de devis !");
+    return `<tr>
+    <td class="doclink"><b>${esc((l.created || "").slice(0, 10))}</b>${l.devis_id ? `<br><a href="/doc/q/${l.devis_id}">devis #${l.devis_id}</a>` : ""}</td>
+    <td><b>${esc(l.name || "—")}</b><br><span class="muted">${esc(l.email || "")}${l.phone ? " · " + esc(l.phone) : ""}</span></td>
+    <td style="max-width:340px"><span class="muted">${l.ev_date ? "Mariage le <b>" + esc(l.ev_date) + "</b> · " : ""}${esc(l.place || "")}</span><br>${esc((l.msg || "").slice(0, 220))}${(l.msg || "").length > 220 ? "…" : ""}</td>
+    <td style="white-space:nowrap">
+      ${digits ? `<a class="btn small ghost" href="tel:${esc(digits)}">Appeler</a> ` : ""}
+      ${waN ? `<a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(waN)}?text=${waTxt}">WhatsApp</a> ` : ""}
+      <form method="post" action="/admin/lead/${l.id}/status" style="display:inline-flex;gap:.3rem;margin-top:.3rem"><select name="status" style="width:auto;padding:.2rem .4rem;font-size:.75rem" onchange="this.form.submit()">${["nouveau", "rappel", "devis", "client", "perdu"].map(v => `<option ${v === l.status ? "selected" : ""}>${v}</option>`).join("")}</select></form>
+    </td>
+    <td style="text-align:right">${l.devis_id ? "" : `<a class="btn small" href="/admin/devis/nouveau?lead=${l.id}">Créer le devis</a>`}</td></tr>`;
+  }).join("") : `<tr><td colspan="5" class="muted">Aucune demande reçue pour l'instant. Elles arrivent automatiquement du formulaire « Devis » du site.</td></tr>`;
+  return layout("Demandes du site", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem">
+  <h2>Demandes de devis reçues du site</h2>
+  <div class="card"><table>
+    <thead><tr><th>Reçue</th><th>Contact</th><th>Demande</th><th>Suivi</th><th></th></tr></thead><tbody>${table}</tbody></table>
+    <p class="muted" style="margin-bottom:0">« Créer le devis » ouvre un devis déjà rempli avec ses coordonnées et la date du mariage ; le devis une fois créé, la demande passe en « devis » automatiquement.</p>
+  </div>
+</div>`, { nav: ADMIN_NAV, logout: true });
+}
+
 async function adminQuotes(q) {
   const rows = (await DB.prepare(`SELECT * FROM quotes ORDER BY id DESC LIMIT 200`).all()).results;
   const table = rows.length ? rows.map(x => `<tr>
@@ -824,6 +853,19 @@ async function adminQuoteForm(q) {
     if (src) prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "" };
   }
   if (q && q.get("e")) prefill.event_id = q.get("e");
+  let leadId = "";
+  if (q && q.get("lead")) {
+    const ld = await DB.prepare(`SELECT * FROM leads WHERE id=?`).bind(+q.get("lead")).first();
+    if (ld) {
+      leadId = ld.id;
+      prefill.client_name = prefill.client_name || ld.name || "";
+      prefill.client_email = prefill.client_email || ld.email || "";
+      prefill.client_phone = prefill.client_phone || ld.phone || "";
+      prefill.event_date = prefill.event_date || ld.ev_date || "";
+      prefill.venue = prefill.venue || ld.place || "";
+      if (!prefill.notes && ld.msg) prefill.notes = "Demande du site : " + ld.msg;
+    }
+  }
   const evSel = `<select name="event_id"><option value="">— pas encore de dossier galerie —</option>${events.map(e => `<option value="${e.id}" ${String(prefill.event_id) === String(e.id) ? "selected" : ""}>${esc(e.couple)}</option>`).join("")}</select>`;
   return layout("Nouveau devis", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
@@ -842,6 +884,7 @@ async function adminQuoteForm(q) {
       </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
       ${builderHtml(prefill.items)}
+      ${leadId ? `<input type="hidden" name="lead" value="${leadId}">` : ""}
       <label>Notes affichées sur le devis (facultatif)</label><textarea name="notes" rows="2">${esc(prefill.notes || "")}</textarea>
       <p style="margin-top:1rem"><button class="btn" name="save" value="brouillon">Enregistrer</button>
       <button class="btn ghost" name="save" value="envoyé">Enregistrer &amp; marquer envoyé</button></p>
@@ -1244,6 +1287,24 @@ export default {
         return redirect("/galerie", cookieHeader(await signToken(env, { g: ev.id })));
       }
 
+      /* ---------- Demandes de devis entrantes (formulaire du site) ---------- */
+      if (path === "/demande" && isPost) {
+        let f;
+        try { f = await formFields(); } catch { f = {}; }
+        const CORSH = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
+        if (String(f.hp || "").length) return new Response(JSON.stringify({ ok: true }), { headers: CORSH }); // piège à robots
+        const nom = String(f.noms || f.name || "").trim().slice(0, 120);
+        const mail = String(f.email || "").toLowerCase().trim().slice(0, 120);
+        const tel = String(f.tel || f.phone || "").trim().slice(0, 30);
+        if (!nom || (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) && tel.length < 6)) return new Response(JSON.stringify({ ok: false, error: "champs insuffisants" }), { status: 400, headers: CORSH });
+        const ip = req.headers.get("cf-connecting-ip") || "";
+        const recent = await DB.prepare(`SELECT id FROM leads WHERE ip=? AND created > datetime('now','-2 minutes')`).bind(ip).first();
+        if (recent) return new Response(JSON.stringify({ ok: true, duplicate: true }), { headers: CORSH });
+        await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, ip) VALUES (?,?,?,?,?,?,?)`)
+          .bind(nom, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) ? mail : null, tel || null, String(f.date || "").slice(0, 10) || null, String(f.lieu || f.place || "").slice(0, 120) || null, String(f.message || f.msg || "").slice(0, 2000) || null, ip).run();
+        return new Response(JSON.stringify({ ok: true }), { headers: CORSH });
+      }
+
       let m;
       /* ---------- Inscription & espace client ---------- */
       if (path === "/register" && !isPost) return html(registerPage());
@@ -1541,6 +1602,16 @@ export default {
           return redirect(c && c.event_id ? `/admin/event/${c.event_id}?saved` : "/admin/users");
         }
 
+        /* ---- Demandes du site ---- */
+        if (path === "/admin/demandes") return html(await adminLeads());
+        m = path.match(/^\/admin\/lead\/(\d+)\/status$/);
+        if (m && isPost) {
+          const f = await formFields();
+          const st = ["nouveau", "rappel", "devis", "client", "perdu"].includes(f.status) ? f.status : "nouveau";
+          await DB.prepare(`UPDATE leads SET status=? WHERE id=?`).bind(st, +m[1]).run();
+          return redirect("/admin/demandes");
+        }
+
         /* ---- Devis ---- */
         if (path === "/admin/devis") return html(await adminQuotes());
         if (path === "/admin/devis/nouveau") return html(await adminQuoteForm(url.searchParams));
@@ -1550,6 +1621,7 @@ export default {
           const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, event_date, venue, items, total, status, notes) VALUES (?,?,?,?,?,?,?,?,?,?)`)
             .bind(f.event_id ? +f.event_id : null, String(f.client_name).trim().slice(0, 120), String(f.client_email || "").toLowerCase().trim() || null, String(f.client_phone || "").slice(0, 30), f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), itemsTotal(items), f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null).run();
           if (f.event_id && f.save === "envoyé") await setStep(DB, +f.event_id, "devis", 1);
+          if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(r.meta.last_row_id, +f.lead).run();
           return redirect(`/doc/q/${r.meta.last_row_id}`);
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/status$/);

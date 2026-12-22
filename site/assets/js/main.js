@@ -93,28 +93,43 @@
   /* --- Formulaire de devis : ouvre le logiciel de messagerie (site statique) --- */
   var form = document.getElementById("devis-form");
   if (form) {
+    // piège à robots : champ invisible que seul un bot remplira
+    var hp = document.createElement("input");
+    hp.type = "text"; hp.name = "hp"; hp.tabIndex = -1; hp.autocomplete = "off";
+    hp.setAttribute("aria-hidden", "true"); hp.style.position = "absolute"; hp.style.left = "-9999px";
+    form.appendChild(hp);
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       var d = new FormData(form);
       var isEn = (document.documentElement.lang || "fr").indexOf("en") === 0;
-      var L = isEn
-        ? ["Names of the couple: ", "Phone: ", "Email: ", "Wedding date: ", "City or venue: "]
-        : ["Prénoms des futurs mariés : ", "Téléphone : ", "E-mail : ", "Date du mariage : ", "Ville ou lieu : "];
-      var lines = [
-        L[0] + (d.get("noms") || "—"),
-        L[1] + (d.get("tel") || "—"),
-        L[2] + (d.get("email") || "—"),
-        L[3] + (d.get("date") || "—"),
-        L[4] + (d.get("lieu") || "—"),
-        "",
-        d.get("message") || ""
-      ];
-      var subject = (isEn ? "Wedding quote request — " : "Demande de devis mariage — ") + (d.get("noms") || "P.A. Création");
-      window.location.href = "mailto:" + CONTACT_EMAIL +
-        "?subject=" + encodeURIComponent(subject) +
-        "&body=" + encodeURIComponent(lines.join("\n"));
-      var note = document.getElementById("form-note");
-      if (note) note.textContent = "Votre logiciel de messagerie va s'ouvrir avec le message pré-rempli. S'il ne s'ouvre pas, écrivez-moi directement à " + CONTACT_EMAIL + ".";
+      var btn = form.querySelector('button[type="submit"], button:not([type])');
+      if (btn) { btn.disabled = true; btn.textContent = isEn ? "Sending…" : "Envoi…"; }
+      function mailtoFallback() {
+        var L = isEn
+          ? ["Names of the couple: ", "Phone: ", "Email: ", "Wedding date: ", "City or venue: "]
+          : ["Prénoms des futurs mariés : ", "Téléphone : ", "E-mail : ", "Date du mariage : ", "Ville ou lieu : "];
+        var lines = [
+          L[0] + (d.get("noms") || "—"), L[1] + (d.get("tel") || "—"), L[2] + (d.get("email") || "—"),
+          L[3] + (d.get("date") || "—"), L[4] + (d.get("lieu") || "—"), "", d.get("message") || ""
+        ];
+        var subject = (isEn ? "Wedding quote request — " : "Demande de devis mariage — ") + (d.get("noms") || "P.A. Création");
+        window.location.href = "mailto:" + CONTACT_EMAIL + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(lines.join("\n"));
+        var note2 = document.getElementById("form-note");
+        if (note2) note2.textContent = isEn
+          ? "Your mail app should open with a prefilled message. If it does not, write directly to " + CONTACT_EMAIL + "."
+          : "Votre logiciel de messagerie va s'ouvrir avec le message pré-rempli. S'il ne s'ouvre pas, écrivez-moi directement à " + CONTACT_EMAIL + ".";
+      }
+      function success() {
+        form.innerHTML = isEn
+          ? '<p style="font-size:1.1rem;font-weight:700;color:var(--accent,#c9a24b)">✓ Thank you!</p><p>Your request has been sent — I will get back to you personally very soon, usually within 24 hours.</p>'
+          : '<p style="font-size:1.1rem;font-weight:700;color:var(--accent,#c9a24b)">✓ Merci !</p><p>Votre demande est bien partie — je vous réponds personnellement très vite, en général sous 24 h. Si votre mariage est proche, un WhatsApp au 06 72 51 52 68 va encore plus vite.</p>';
+      }
+      fetch("https://" + "galerie" + "." + "pa" + "creation" + ".fr/demande", {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: new URLSearchParams(d).toString()
+      }).then(success).catch(mailtoFallback);
     });
   }
 
