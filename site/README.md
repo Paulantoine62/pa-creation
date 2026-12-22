@@ -20,7 +20,7 @@ voisin `../galerie-cloudflare/` (guide d'installation pas à pas inclus).
 ## Réglages déjà effectués
 1. **E-mail** : `contact.pacreation@gmail.com` — dans `assets/js/main.js` (`CONTACT_EMAIL`)
    et dans tous les pieds de page (le formulaire ouvre la messagerie du visiteur pré-remplie).
-2. **Galerie client** — l'URL `https://pa-creation.square.site/` est en place
+2. **Galerie client** — l'URL `https://galerie.pacreation.fr/` est en place
    (menu, héros, bandeau, pieds de page). Si l'URL change, rechercher-remplacer dans les 6 `.html`.
 3. **Nom de domaine** — `canonical`, Open Graph, `sitemap.xml` et `robots.txt`
    pointent vers `https://www.pacreation.fr/`.
