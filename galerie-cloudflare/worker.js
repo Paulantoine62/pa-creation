@@ -252,6 +252,7 @@ h1,h2,h3{letter-spacing:.01em}
 .badge{display:inline-block;background:var(--acc);color:#fff;border-radius:999px;padding:.15rem .7rem;font-size:.8rem;font-weight:700}
 .badge.blue{background:var(--blue)}
 input,select,textarea{font:inherit;padding:.6rem .75rem;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
+@media (max-width:640px){input,select,textarea{font-size:16px}}
 label{font-weight:600;font-size:.88rem;display:block;margin:.7rem 0 .25rem}
 .row{display:flex;gap:.8rem;flex-wrap:wrap;align-items:end}
 .row>*{flex:1;min-width:150px}
@@ -290,8 +291,8 @@ async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'C
 function portalPage(msg) {
   return layout("Portail", `
 <section class="hero-login" style="min-height:88vh"><div class="wrap" style="position:relative;z-index:1;padding:3rem 1rem;display:flex;flex-direction:column;min-height:82vh">
-  ${msg ? `<p class="center" style="margin:0 0 1rem"><span class="card" style="display:inline-block;padding:.6rem 1.2rem;color:#b3402e;font-weight:600">${msg}</span></p>` : ""}
-  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1.2rem;max-width:880px;margin:auto">
+  ${msg ? `<p class="center" style="margin:0 0 1rem"><span class="card" style="display:inline-block;padding:.6rem 1.2rem;color:#b3402e;font-weight:600">${esc(msg)}</span></p>` : ""}
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:1.2rem;max-width:880px;margin:auto;width:100%">
     <div class="card" style="padding:2rem 1.8rem">
       <h3 style="font-size:1.25rem;margin:0 0 .4rem">Vous êtes invité</h3>
       <p class="muted" style="margin:0 0 1.1rem">Entrez le code que vous ont transmis les mariés.</p>
@@ -304,12 +305,12 @@ function portalPage(msg) {
       <p class="center" style="margin:.8rem 0 0;font-size:.86rem">Pas encore de compte ? <a href="/register">Créer mon accès</a></p>
     </div>
   </div>
-  <p class="center" style="margin-top:auto;padding-top:1.6rem;font-size:.78rem;opacity:.75">
+  <p class="center" style="margin-top:auto;padding-top:1.6rem;font-size:.78rem;color:#fff;opacity:.8">
     <details style="display:inline-block;text-align:left">
-      <summary style="cursor:pointer;opacity:.8">Espace photographe</summary>
+      <summary style="cursor:pointer;opacity:.85">Espace photographe</summary>
       <form method="post" action="/login" style="margin-top:.7rem">
-        <input name="email" type="email" placeholder="e-mail" required style="width:210px;padding:.35rem .6rem;font-size:.8rem" autocomplete="username">
-        <input name="pass" type="password" placeholder="mot de passe" required style="width:210px;padding:.35rem .6rem;font-size:.8rem;margin-top:.4rem" autocomplete="current-password">
+        <input name="email" type="email" placeholder="e-mail" required style="width:min(220px,100%);padding:.35rem .6rem" autocomplete="username">
+        <input name="pass" type="password" placeholder="mot de passe" required style="width:min(220px,100%);padding:.35rem .6rem;margin-top:.4rem" autocomplete="current-password">
         <button class="btn small" style="margin-top:.4rem">Connexion</button>
       </form>
     </details>
