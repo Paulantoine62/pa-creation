@@ -524,3 +524,9 @@ h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.18; }
 .duo > img{max-width:330px;margin:0 auto;justify-self:center;border-radius:6px;box-shadow:0 14px 40px rgba(38,34,30,.14)}
 /* ---------- V4 : rendu plus fluide ---------- */
 .section{content-visibility:auto;contain-intrinsic-size:auto 620px}
+
+/* ---------- Pages legales ---------- */
+.legal h2{font-size:1.25rem;margin:2rem 0 .6rem}
+.legal p,.legal li{color:#4a4238}
+.legal ul{padding-left:1.3rem}
+.legal code{background:#f3ead9;padding:.1rem .45rem;border-radius:5px;font-size:.9em}

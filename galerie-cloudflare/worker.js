@@ -203,6 +203,7 @@ td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 <span class="spacer"></span>${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : ""}
 </div></header>
 ${body}
+<footer style="border-top:1px solid var(--line);padding:1rem;text-align:center;font-size:.8rem" class="muted"><a href="/legal">Mentions légales &amp; confidentialité</a> · 🔒 SSL · Hébergement UE</footer>
 <div id="toast"></div>
 <script>
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2600)}
@@ -231,8 +232,34 @@ function loginPage(msg) {
     <p style="margin-top:1rem"><button class="btn" type="submit">Accéder aux photos</button></p>
   </form>
   <p class="muted" style="margin-top:1rem">Besoin d'aide ? <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a></p>
+  <p class="muted" style="font-size:.8rem;margin:.6rem 0 0">🔒 Échanges chiffrés (SSL) · mots de passe hachés · photos stockées en Union européenne · <a href="/legal">mentions &amp; confidentialité</a></p>
 </div></section>
 <script>function tab(n){document.getElementById('f1').style.display=n===1?'':'none';document.getElementById('f2').style.display=n===2?'':'none';document.getElementById('tb1').classList.toggle('on',n===1);document.getElementById('tb2').classList.toggle('on',n===2)}</script>`);
+}
+
+function legalPage() {
+  return layout("Mentions & confidentialité", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:760px">
+  <div class="card">
+    <h3>Mentions légales</h3>
+    <p><b>P.A. Création</b> — entreprise individuelle de photographie, Paul Antoine, Saint-Omer (62), France.<br>
+    E-mail : <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> · Tél / WhatsApp : 06 72 51 52 68 · SIRET : [à compléter].</p>
+    <p>Hébergement de cette galerie : Cloudflare Inc. — exécution et stockage sur centres de données de l'<b>Union européenne</b>. Site vitrine : GitHub Pages.</p>
+    <p>Photographies : © P.A. Création — toute reproduction ou diffusion sans accord écrit est interdite (Code de la propriété intellectuelle). Les fichiers livrés sont cédés pour usage privé uniquement.</p>
+  </div>
+  <div class="card">
+    <h3>Protection de vos données (RGPD)</h3>
+    <ul>
+      <li><b>Compte client</b> : e-mail, nom affiché et sélections de photos — uniquement pour vous livrer vos images. Mot de passe <b>haché</b> (PBKDF2), jamais lisible.</li>
+      <li><b>Codes invités</b> : accès lecture (et téléchargement si activé), révocables à tout moment par le photographe.</li>
+      <li><b>Aucun cookie publicitaire</b>, aucun traceur tiers, aucune revente de données.</li>
+      <li><b>Sécurité</b> : chiffrement SSL/TLS sur toutes les pages, accès protégé par identifiant ou code, serveurs européens.</li>
+      <li><b>Durée</b> : galerie et photos supprimées après livraison et clôture de la prestation (sur simple demande également).</li>
+    </ul>
+    <p>Vos droits (accès, rectification, effacement, opposition) : écrivez à <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> — réponse sous 30 jours. Réclamation possible auprès de la CNIL (cnil.fr).</p>
+  </div>
+  <p><a href="/">← Retour à la connexion</a></p>
+</div>`, { who: "Informations légales" });
 }
 
 /* ---------- Galerie (client ou invité) ---------- */
@@ -619,6 +646,7 @@ export default {
         return redirect(u.role === "admin" ? "/admin" : "/galerie", cookieHeader(token));
       }
       if (path === "/logout" && isPost) return redirect("/", cookieHeader("", 0));
+      if (path === "/legal") return html(legalPage());
       if (path === "/guest" && isPost) {
         const f = await formFields();
         const code = String(f.code || "").trim().toUpperCase();
