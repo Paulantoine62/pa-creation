@@ -1,0 +1,658 @@
+/**
+ * P.A. Galerie — portail clients pour P.A. Création
+ * Cloudflare Workers + D1 (comptes/sélections) + R2 (photos)
+ *
+ * Rôles :
+ *  - admin (photographe) : événements paramétrables, envoi des photos, comptes clients,
+ *    codes invités, export CSV, téléchargement complet (ZIP).
+ *  - client (mariés)     : connexion e-mail + mot de passe, galerie, sélection de N photos
+ *    (quota album / quota tirages, comptés côté serveur), téléchargement de la sélection.
+ *  - invité              : simple code, galerie + téléchargement selon le réglage de l'événement.
+ *
+ * Tout est vérifié CÔTÉ SERVEUR (mots de passe PBKDF2, sessions signées, quotas, accès aux fichiers).
+ */
+
+const COOKIE = "pa_gal";
+const SESSION_HOURS = 24 * 14; // session de 14 jours
+
+/* ================= Utilitaires ================= */
+
+const enc = new TextEncoder();
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const tb64 = (s) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+function rnd(n) {
+  let out = "";
+  while (out.length < n) out += btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/[+/=]/g, "");
+  return out.slice(0, n);
+}
+
+async function pbkdf2(pass, salt) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: enc.encode(salt), iterations: 120000, hash: "SHA-256" }, key, 256);
+  return b64(bits);
+}
+
+async function hmac(secret, data) {
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return (await crypto.subtle.sign("HMAC", key, enc.encode(data))).then(b64);
+}
+
+async function signToken(env, payload) {
+  payload.exp = Math.floor(Date.now() / 1000) + SESSION_HOURS * 3600;
+  const body = btoa(JSON.stringify(payload));
+  return body + "." + await hmac(env.SESSION_SECRET, body);
+}
+async function readToken(env, token) {
+  if (!token || !token.includes(".")) return null;
+  const [body, sig] = token.split(".");
+  if (sig !== await hmac(env.SESSION_SECRET, body)) return null;
+  try {
+    const p = JSON.parse(atob(body));
+    return p.exp > Date.now() / 1000 ? p : null;
+  } catch { return null; }
+}
+
+function getCookie(req, name) {
+  const h = req.headers.get("Cookie") || "";
+  for (const part of h.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(v.join("="));
+  }
+  return null;
+}
+const cookieHeader = (val, maxAge = SESSION_HOURS * 3600) =>
+  `${COOKIE}=${encodeURIComponent(val)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
+
+const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json" } });
+const redirect = (to, cookie) => new Response(null, { status: 302, headers: { Location: to, ...(cookie ? { "Set-Cookie": cookie } : {}) } });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/* ================= Base de données ================= */
+
+const INIT_SQL = [
+  `CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, pass_salt TEXT NOT NULL, pass_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','client')), event_id INTEGER, name TEXT, created TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, couple TEXT NOT NULL, wedding_date TEXT, quota_album INTEGER DEFAULT 0, quota_tirages INTEGER DEFAULT 0, guest_code TEXT, guest_download INTEGER DEFAULT 1, client_download INTEGER DEFAULT 1, active INTEGER DEFAULT 1, created TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS photos (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, base TEXT NOT NULL, preview_key TEXT, original_key TEXT, size_preview INTEGER DEFAULT 0, size_original INTEGER DEFAULT 0, uploaded TEXT DEFAULT (datetime('now')), UNIQUE (event_id, base))`,
+  `CREATE TABLE IF NOT EXISTS selections (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, photo_id INTEGER NOT NULL, category TEXT NOT NULL CHECK (category IN ('album','tirages')), created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, user_id, category, photo_id))`,
+];
+
+let dbReady = false;
+async function ensureDb(env) {
+  if (dbReady) return;
+  await env.DB.batch(INIT_SQL);
+  const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
+  if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
+    const salt = rnd(16);
+    await env.DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role) VALUES (?, ?, ?, 'admin')`)
+      .bind(env.ADMIN_EMAIL, salt, await pbkdf2(env.ADMIN_INIT_PASSWORD, salt)).run();
+  }
+  dbReady = true;
+}
+
+async function login(env, email, password) {
+  const u = await env.DB.prepare(`SELECT * FROM users WHERE lower(email)=?`).bind(String(email).toLowerCase().trim()).first();
+  if (!u) return null;
+  return (await pbkdf2(password, u.pass_salt)) === u.pass_hash ? u : null;
+}
+
+async function session(req, env) {
+  const p = await readToken(env, getCookie(req, COOKIE));
+  if (!p) return null;
+  if (p.g) { // invité
+    const ev = await env.DB.prepare(`SELECT * FROM events WHERE id=? AND active=1 AND guest_code IS NOT NULL AND guest_code<>''`).bind(p.g).first();
+    return ev ? { role: "guest", event: ev } : null;
+  }
+  const u = await env.DB.prepare(`SELECT * FROM users WHERE id=?`).bind(p.u).first();
+  if (!u) return null;
+  let event = null;
+  if (u.event_id) event = await env.DB.prepare(`SELECT * FROM events WHERE id=? AND active=1`).bind(u.event_id).first();
+  return { role: u.role, user: u, event };
+}
+
+/* ================= Pages ================= */
+
+function layout(title, body, opts = {}) {
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} — P.A. Galerie</title>
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/png" href="https://www.pacreation.fr/assets/img/logo-diaphragme.png">
+<style>
+:root{--bg:#faf6f0;--ink:#26221e;--muted:#6f675e;--acc:#c08b5c;--acc2:#a8764a;--line:#e5dccf;--card:#fff;--blue:#3d6a8f;--r:12px;--sh:0 8px 24px rgba(38,34,30,.08)}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55;font-size:15.5px}
+a{color:var(--acc2)}h1,h2,h3{font-family:Georgia,serif;margin:.2em 0 .5em}
+.wrap{max-width:1200px;margin:0 auto;padding:0 1rem}
+header.top{background:rgba(250,246,240,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
+header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-wrap:wrap}
+.brand{display:flex;gap:.6rem;align-items:center;font-family:Georgia,serif;font-weight:700;font-size:1.1rem;color:var(--ink);text-decoration:none}
+.brand img{width:36px;height:36px;border-radius:50%}
+.spacer{flex:1}
+.btn{display:inline-block;border:0;cursor:pointer;font:inherit;font-weight:600;padding:.55rem 1.1rem;border-radius:999px;background:var(--acc);color:#fff;text-decoration:none}
+.btn:hover{background:var(--acc2)}
+.btn.ghost{background:transparent;border:2px solid var(--ink);color:var(--ink)}
+.btn.small{padding:.35rem .8rem;font-size:.85rem}
+.btn.danger{background:#b3402e}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:1.3rem;margin-bottom:1.2rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}
+.cell{position:relative;border-radius:var(--r);overflow:hidden;background:#eee}
+.cell img{width:100%;display:block;aspect-ratio:3/2;object-fit:cover}
+.cell .tick{position:absolute;top:8px;left:8px;right:8px;display:flex;gap:6px}
+.cell .tick button{flex:1;border:0;border-radius:8px;padding:.3rem .2rem;font-size:.75rem;font-weight:700;cursor:pointer;background:rgba(255,255,255,.88);color:var(--ink)}
+.cell .tick button.on-album{background:var(--acc);color:#fff}
+.cell .tick button.on-tirages{background:var(--blue);color:#fff}
+.badge{display:inline-block;background:var(--acc);color:#fff;border-radius:999px;padding:.15rem .7rem;font-size:.8rem;font-weight:700}
+.badge.blue{background:var(--blue)}
+input,select,textarea{font:inherit;padding:.6rem .75rem;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
+label{font-weight:600;font-size:.88rem;display:block;margin:.7rem 0 .25rem}
+.row{display:flex;gap:.8rem;flex-wrap:wrap;align-items:end}
+.row>*{flex:1;min-width:150px}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
+.muted{color:var(--muted);font-size:.9rem}
+.center{text-align:center}
+.hero-login{min-height:72vh;display:flex;align-items:center;background:#201b16 url("https://www.pacreation.fr/assets/img/hero.webp") center/cover;position:relative}
+.hero-login::after{content:"";position:absolute;inset:0;background:rgba(20,15,10,.55)}
+.hero-login .card{position:relative;z-index:1;max-width:420px;margin:2rem auto}
+.hero-login h1{color:var(--ink)}
+.tabbtns{display:flex;gap:.4rem;margin-bottom:1rem}
+.tabbtns button{flex:1;border:1px solid var(--line);background:#fff;border-radius:999px;padding:.5rem;cursor:pointer;font-weight:600}
+.tabbtns button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.counters{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.7rem 1.3rem;border-radius:999px;opacity:0;transition:.3s;z-index:50;pointer-events:none}
+#toast.show{opacity:1}
+.bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:.5rem;display:none}
+.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
+</style></head><body>
+<header class="top"><div class="wrap">
+<a class="brand" href="/"><img src="https://www.pacreation.fr/assets/img/logo-diaphragme.png" alt="">P.A. Galerie</a>
+<span class="spacer"></span>${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : ""}
+</div></header>
+${body}
+<div id="toast"></div>
+<script>
+function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2600)}
+async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(data)});const j=await r.json().catch(()=>({ok:r.ok}));if(!r.ok)throw new Error(j.error||'Erreur');return j}
+</script>
+</body></html>`;
+}
+
+function loginPage(msg) {
+  return layout("Connexion", `
+<section class="hero-login"><div class="card">
+  <h1>Votre galerie en ligne</h1>
+  <p class="muted">${msg || "Espace privé des clients de P.A. Création."}</p>
+  <div class="tabbtns">
+    <button id="tb1" class="on" onclick="tab(1)">Compte client / photographe</button>
+    <button id="tb2" onclick="tab(2)">Code invité</button>
+  </div>
+  <form id="f1" method="post" action="/login">
+    <label for="email">Adresse e-mail</label><input id="email" name="email" type="email" required autocomplete="username">
+    <label for="pass">Mot de passe</label><input id="pass" name="pass" type="password" required autocomplete="current-password">
+    <p style="margin-top:1rem"><button class="btn" type="submit">Se connecter</button></p>
+  </form>
+  <form id="f2" method="post" action="/guest" style="display:none">
+    <label for="code">Code d'accès reçu par le photographe</label>
+    <input id="code" name="code" required style="text-transform:uppercase;letter-spacing:.25em;font-weight:700" maxlength="12">
+    <p style="margin-top:1rem"><button class="btn" type="submit">Accéder aux photos</button></p>
+  </form>
+  <p class="muted" style="margin-top:1rem">Besoin d'aide ? <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a></p>
+</div></section>
+<script>function tab(n){document.getElementById('f1').style.display=n===1?'':'none';document.getElementById('f2').style.display=n===2?'':'none';document.getElementById('tb1').classList.toggle('on',n===1);document.getElementById('tb2').classList.toggle('on',n===2)}</script>`);
+}
+
+/* ---------- Galerie (client ou invité) ---------- */
+
+async function galleryPage(s, mode) {
+  const ev = s.event;
+  const photos = await env_Photos(ev.id);
+  const isAdmin = mode === "admin-preview";
+  let selAlbum = new Set(), selTir = new Set();
+  if (mode === "client") {
+    const rows = await DB.prepare(`SELECT photo_id, category FROM selections WHERE user_id=? AND event_id=?`).bind(s.user.id, ev.id).all();
+    for (const r of rows.results) (r.category === "album" ? selAlbum : selTir).add(r.photo_id);
+  }
+  const canDL = mode === "guest" ? !!ev.guest_download : !!ev.client_download;
+  const quotasOn = mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0);
+
+  const cells = photos.map(p => {
+    const inA = selAlbum.has(p.id), inT = selTir.has(p.id);
+    let tools = "";
+    if (mode === "client" && p.preview_key) {
+      const btns = [];
+      if (ev.quota_album > 0) btns.push(`<button class="${inA ? "on-album" : ""}" onclick="pick(${p.id},'album',this)">${inA ? "✓ Album" : "Album"}</button>`);
+      if (ev.quota_tirages > 0) btns.push(`<button class="${inT ? "on-tirages" : ""}" onclick="pick(${p.id},'tirages',this)">${inT ? "✓ Tirages" : "Tirages"}</button>`);
+      if (btns.length) tools = `<div class="tick">${btns.join("")}</div>`;
+    }
+    const dl = canDL && (mode === "admin-preview" || inA || inT || mode === "guest") ?
+      `<a class="btn small" style="position:absolute;bottom:8px;right:8px" href="/p/${p.id}/download">Télécharger</a>` : "";
+    return `<div class="cell" data-id="${p.id}">
+      ${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="Photo ${esc(p.base)}">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center" class="muted">aperçu à envoyer</div>`}
+      ${tools}${dl}</div>`;
+  }).join("");
+
+  const quotaBar = quotasOn ? `
+    <div class="counters">
+      ${ev.quota_album ? `<span class="badge" id="c-album">Album : ${selAlbum.size} / ${ev.quota_album}</span>` : ""}
+      ${ev.quota_tirages ? `<span class="badge blue" id="c-tirages">Tirages : ${selTir.size} / ${ev.quota_tirages}</span>` : ""}
+      ${canDL ? `<a class="btn small" href="/zip?which=selection">⬇ Télécharger ma sélection</a>` : ""}
+    </div>` : (canDL && mode === "guest" ? `<a class="btn" href="/zip?which=all">⬇ Tout télécharger (ZIP)</a>` : "");
+
+  return layout(ev.couple, `
+<div class="wrap" style="padding-top:1.6rem;padding-bottom:3rem">
+  <div class="card" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
+    <div><h2 style="margin:0">${esc(ev.couple)}${ev.wedding_date ? ` · ${esc(ev.wedding_date)}` : ""}</h2>
+    <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? "Accès invités — merci de ne pas partager le code." : "Choisissez vos photos, la sélection est enregistrée automatiquement."}</p></div>
+    ${quotaBar}
+  </div>
+  ${photos.length ? `<div class="grid">${cells}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
+</div>
+${mode === "client" ? `<script>
+async function pick(id,cat,btn){
+  try{
+    const j=await post('/api/pick',{photoId:id,category:cat});
+    document.getElementById('c-album')&&(document.getElementById('c-album').textContent='Album : '+j.album.count+' / '+j.album.max);
+    document.getElementById('c-tirages')&&(document.getElementById('c-tirages').textContent='Tirages : '+j.tirages.count+' / '+j.tirages.max);
+    const cell=btn.closest('.cell');
+    cell.querySelectorAll('.tick button').forEach(b=>{
+      const c=b.textContent.replace('✓ ','').toLowerCase()==='album'?'album':'tirages';
+      const on=j[c];b.classList.toggle('on-album',c==='album'&&on);b.classList.toggle('on-tirages',c==='tirages'&&on);
+      b.textContent=(on?'✓ ':'')+(c==='album'?'Album':'Tirages');
+    });
+  }catch(e){toast(e.message)}
+}
+</script>` : ""}`);
+
+  // NB : env_Photos/DB sont injectés par closure via globalRuntime (voir plus bas)
+}
+
+/* Injection minimaliste des liaisons Cloudflare pour les fonctions de rendu */
+let DB, BUCKET, ENV;
+function bindEnv(env) { DB = env.DB; BUCKET = env.BUCKET; ENV = env; }
+async function env_Photos(eventId) {
+  const r = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(eventId).all();
+  return r.results;
+}
+
+/* ---------- Admin ---------- */
+
+async function adminHome() {
+  const events = await DB.prepare(`SELECT * FROM events ORDER BY active DESC, wedding_date DESC, id DESC`).all();
+  const cards = events.results.map(e => `
+    <div class="card">
+      <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
+        <div>
+          <h3 style="margin:0">${esc(e.couple)} ${e.active ? "" : `<span class="muted">(inactif)</span>`}</h3>
+          <span class="muted">${esc(e.wedding_date || "")} · album ${e.quota_album || "—"} · tirages ${e.quota_tirages || "—"} · code invités ${e.guest_code ? `<b>${esc(e.guest_code)}</b>` : "aucun"}</span>
+        </div>
+        <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+          <a class="btn small" href="/admin/event/${e.id}">Gérer</a>
+          <a class="btn small ghost" href="/admin/gallery/${e.id}">Aperçu galerie</a>
+        </div>
+      </div>
+    </div>`).join("");
+  return layout("Tableau de bord", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem">
+  <div class="card">
+    <h3>Nouvel événement</h3>
+    <form method="post" action="/admin/event/new">
+      <div class="row">
+        <div><label>Noms du couple *</label><input name="couple" required placeholder="Jeanne & Rémi"></div>
+        <div><label>Date du mariage</label><input name="wedding_date" type="date"></div>
+      </div>
+      <p style="margin-top:.9rem"><button class="btn">Créer l'événement</button></p>
+    </form>
+  </div>
+  ${cards || `<div class="card center muted">Aucun événement pour l'instant.</div>`}
+</div>`, { nav: `<span class="muted">Photographe</span>`, logout: true });
+}
+
+async function adminEvent(id) {
+  const e = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(id).first();
+  if (!e) return redirect("/admin");
+  const photos = await env_Photos(id);
+  const clients = await DB.prepare(`SELECT id,email,name FROM users WHERE role='client' AND event_id=?`).bind(id).all();
+  const nAlbum = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE event_id=? AND category='album'`).bind(id).first();
+  const nTir = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE event_id=? AND category='tirages'`).bind(id).first();
+  const nPreview = photos.filter(p => p.preview_key).length;
+  const nOriginal = photos.filter(p => p.original_key).length;
+
+  const code = e.guest_code || rnd(6).toUpperCase();
+  return layout(e.couple, `
+<div class="wrap" style="padding:1.6rem 1rem 3rem">
+  <p><a href="/admin">← Tous les événements</a></p>
+  <div class="card">
+    <h3>Réglages — ${esc(e.couple)}</h3>
+    <form method="post" action="/admin/event/${id}/save">
+      <div class="row">
+        <div><label>Noms du couple</label><input name="couple" value="${esc(e.couple)}" required></div>
+        <div><label>Date</label><input name="wedding_date" type="date" value="${esc(e.wedding_date || "")}"></div>
+      </div>
+      <div class="row">
+        <div><label>Quota sélection « Album » (0 = désactivé)</label><input name="quota_album" type="number" min="0" value="${e.quota_album}"></div>
+        <div><label>Quota sélection « Tirages » (0 = désactivé)</label><input name="quota_tirages" type="number" min="0" value="${e.quota_tirages}"></div>
+      </div>
+      <div class="row">
+        <div><label>Code invités (vide = désactivé)</label><input name="guest_code" value="${esc(code)}" style="text-transform:uppercase;letter-spacing:.2em;font-weight:700"></div>
+        <div><label>Invités peuvent télécharger ?</label>
+          <select name="guest_download"><option value="1" ${e.guest_download ? "selected" : ""}>Oui</option><option value="0" ${!e.guest_download ? "selected" : ""}>Non (consultation seule)</option></select></div>
+        <div><label>Clients peuvent télécharger leur sélection ?</label>
+          <select name="client_download"><option value="1" ${e.client_download ? "selected" : ""}>Oui</option><option value="0" ${!e.client_download ? "selected" : ""}>Non</option></select></div>
+        <div><label>Événement actif</label>
+          <select name="active"><option value="1" ${e.active ? "selected" : ""}>Oui</option><option value="0" ${!e.active ? "selected" : ""}>Non (masqué)</option></select></div>
+      </div>
+      <p style="margin-top:.9rem"><button class="btn">Enregistrer</button>
+      <a class="btn ghost" href="/admin/event/${id}/reset-code">Régénérer le code</a>
+      <button class="btn danger" formaction="/admin/event/${id}/delete" onclick="return confirm('Supprimer cet événement, ses photos et sélections ? (les fichiers R2 se suppriment via Cyberduck)')">Supprimer</button></p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Photos (${nPreview} aperçus / ${nOriginal} originaux)</h3>
+    <form id="upform" enctype="multipart/form-data">
+      <div class="row">
+        <div><label>Type d'envoi</label>
+          <select name="kind" id="upkind">
+            <option value="preview">Aperçus (fichiers légers, affichés dans la galerie — WebP/JPEG ≈ 200-400 Ko conseillés)</option>
+            <option value="original">Originaux (téléchargeables — fichiers complets)</option>
+          </select></div>
+        <div><label>Fichiers (sélection multiple)</label><input id="upfiles" type="file" name="files" multiple accept="image/*"></div>
+      </div>
+      <p class="muted">Aperçus et originaux sont appariés automatiquement par nom de fichier (même nom, extension au choix).</p>
+      <p><button type="button" class="btn" id="upbtn">Envoyer</button> <span id="upmsg" class="muted"></span></p>
+      <div class="bar" id="upbar"><i></i></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Comptes clients (${clients.results.length})</h3>
+    ${clients.results.length ? `<table><tr><th>E-mail</th><th>Nom</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}</td><td>${esc(c.name || "")}</td><td style="text-align:right"><form method="post" action="/admin/client/${c.id}/delete" style="margin:0"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
+    <form method="post" action="/admin/client/new">
+      <input type="hidden" name="event_id" value="${id}">
+      <div class="row">
+        <div><label>E-mail du client *</label><input name="email" type="email" required></div>
+        <div><label>Nom (facultatif)</label><input name="name"></div>
+        <div><label>Mot de passe provisoire *</label><input name="pass" required minlength="6" value="${rnd(8)}"></div>
+      </div>
+      <p style="margin-top:.9rem"><button class="btn">Créer le compte</button> <span class="muted">Communiquez e-mail + mot de passe aux mariés.</span></p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>Sélections des clients</h3>
+    <p>Album : <b>${nAlbum.n}</b> · Tirages : <b>${nTir.n}</b>
+      &nbsp; <a class="btn small ghost" href="/export/${id}.csv">Exporter CSV</a>
+      ${photos.some(p => p.original_key) ? `<a class="btn small" href="/zip?which=all&event=${id}">⬇ ZIP tous les originaux</a>` : ""}
+    </p>
+  </div>
+</div>
+<script>
+document.getElementById('upbtn').onclick=async()=>{
+  const files=document.getElementById('upfiles').files;
+  if(!files.length){toast('Choisissez des fichiers');return}
+  const fd=new FormData();fd.append('kind',document.getElementById('upkind').value);
+  for(const f of files)fd.append('files',f);
+  const xhr=new XMLHttpRequest();
+  document.getElementById('upbar').style.display='block';
+  xhr.upload.onprogress=e=>{if(e.lengthComputable)document.querySelector('#upbar i').style.width=(100*e.loaded/e.total)+'%'};
+  xhr.onload=()=>{document.getElementById('upmsg').textContent=xhr.status===200?xhr.responseText:'Erreur '+xhr.status;document.getElementById('upfiles').value=''};
+  xhr.open('POST','/admin/upload/${id}');xhr.send(fd);
+};
+</script>`, { nav: `<span class="muted">Photographe</span>`, logout: true });
+}
+
+/* ================= ZIP (format STORE, sans compression — les photos le sont déjà) ================= */
+
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+function u16(n) { return new Uint8Array([n & 255, (n >> 8) & 255]); }
+function u32(n) { return new Uint8Array([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255]); }
+const cat = (arr) => { const total = arr.reduce((a, b) => a + b.length, 0); const out = new Uint8Array(total); let o = 0; for (const a of arr) { out.set(a, o); o += a.length; } return out; };
+
+function zipHeaders(name, crc, size) {
+  const n = enc.encode(name);
+  const local = cat([u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(size), u32(size), u16(n.length), u16(0), n]);
+  const central = cat([u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(size), u32(size), u16(n.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(0), n]);
+  return { local, central };
+}
+
+async function zipResponse(entries, zipName) {
+  const stream = new ReadableStream({
+    async start(ctrl) {
+      const centralParts = [];
+      let offset = 0;
+      for (const { name, bytes } of entries) {
+        const c = crc32(bytes);
+        const { local, central } = zipHeaders(name, c, bytes.length);
+        ctrl.enqueue(local); ctrl.enqueue(bytes);
+        centralParts.push(central); offset += local.length + bytes.length;
+      }
+      const centralAll = cat(centralParts);
+      const eocd = cat([u32(0x06054b50), u16(0), u16(0), u16(centralParts.length), u16(centralParts.length), u32(centralAll.length), u32(offset), u16(0)]);
+      ctrl.enqueue(centralAll); ctrl.enqueue(eocd);
+      ctrl.close();
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${zipName}"` } });
+}
+
+/* ================= Handler ================= */
+
+export default {
+  async fetch(req, env, ctx) {
+    bindEnv(env);
+    await ensureDb(env);
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const isPost = req.method === "POST";
+    const s = await session(req, env);
+
+    /* ---- Cookies de session : lecture du corps des formulaires ---- */
+    async function formFields() {
+      const fd = await req.formData();
+      const o = {};
+      for (const [k, v] of fd.entries()) if (!(v instanceof File)) o[k] = v;
+      return o;
+    }
+
+    try {
+      /* ---------- Authentification ---------- */
+      if (path === "/login" && isPost) {
+        const f = await formFields();
+        const u = await login(env, f.email, f.pass);
+        if (!u) return new Response(loginPage("E-mail ou mot de passe incorrect."), { status: 401 });
+        const token = await signToken(env, { u: u.id, r: u.role });
+        return redirect(u.role === "admin" ? "/admin" : "/galerie", cookieHeader(token));
+      }
+      if (path === "/logout" && isPost) return redirect("/", cookieHeader("", 0));
+      if (path === "/guest" && isPost) {
+        const f = await formFields();
+        const code = String(f.code || "").trim().toUpperCase();
+        const ev = code ? await DB.prepare(`SELECT * FROM events WHERE guest_code=? AND active=1`).bind(code).first() : null;
+        if (!ev) return new Response(loginPage("Code invalide ou galerie fermée."), { status: 401 });
+        return redirect("/galerie", cookieHeader(await signToken(env, { g: ev.id })));
+      }
+
+      /* ---------- Galerie ---------- */
+      if (path === "/") {
+        if (!s) return new Response(loginPage());
+        if (s.role === "admin") return redirect("/admin");
+        return new Response(await galleryPage(s, s.role === "guest" ? "guest" : "client"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+      if (path === "/galerie") {
+        if (!s || s.role === "admin") return redirect("/");
+        if (!s.event) return new Response(layout("Galerie", `<div class="wrap" style="padding:3rem"><div class="card center">Aucune galerie active pour votre compte — contactez votre photographe.</div></div>`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        return new Response(await galleryPage(s, s.role === "guest" ? "guest" : "client"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+
+      /* ---------- Médias (contrôle d'accès strict) ---------- */
+      let m = path.match(/^\/p\/(\d+)\/(preview|download)$/);
+      if (m) {
+        if (!s) return redirect("/");
+        const p = await DB.prepare(`SELECT * FROM photos WHERE id=?`).bind(+m[1]).first();
+        if (!p) return json({ error: "introuvable" }, 404);
+        const ev = await DB.prepare(`SELECT * FROM events WHERE id=? AND active=1`).bind(p.event_id).first();
+        if (!ev) return json({ error: "fermé" }, 403);
+        let key = null;
+        if (m[2] === "preview") key = p.preview_key;
+        else if (s.role === "admin") key = p.original_key || p.preview_key;
+        else if (s.role === "guest") { if (s.event.id === p.event_id && ev.guest_download) key = p.original_key || p.preview_key; }
+        else if (s.role === "client") {
+          const sel = await DB.prepare(`SELECT 1 x FROM selections WHERE user_id=? AND photo_id=?`).bind(s.user.id, p.id).first();
+          if (sel && ev.client_download) key = p.original_key || p.preview_key;
+        }
+        if (!key) return json({ error: "accès refusé" }, 403);
+        const obj = await BUCKET.get(key);
+        if (!obj) return json({ error: "fichier manquant" }, 404);
+        const name = key.split("/").pop();
+        return new Response(obj.body, { headers: {
+          "Content-Type": obj.httpMetadata?.contentType || "image/jpeg",
+          "Content-Disposition": (m[2] === "download" ? `attachment; filename="${encodeURIComponent(name)}"` : "inline"),
+          "Cache-Control": "private, max-age=3600",
+        } });
+      }
+
+      /* ---------- Sélection client ---------- */
+      if (path === "/api/pick" && isPost) {
+        if (!s || s.role !== "client") return json({ error: "non autorisé" }, 403);
+        const d = await req.json();
+        const ev = s.event;
+        if (!ev || (d.category !== "album" && d.category !== "tirages")) return json({ error: "hors service" }, 400);
+        const quota = d.category === "album" ? ev.quota_album : ev.quota_tirages;
+        const p = await DB.prepare(`SELECT * FROM photos WHERE id=? AND event_id=?`).bind(d.photoId, ev.id).first();
+        if (!p) return json({ error: "photo inconnue" }, 404);
+        const cur = await DB.prepare(`SELECT id FROM selections WHERE user_id=? AND event_id=? AND category=? AND photo_id=?`).bind(s.user.id, ev.id, d.category, p.id).first();
+        if (cur) {
+          await DB.prepare(`DELETE FROM selections WHERE id=?`).bind(cur.id).run();
+        } else {
+          const n = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE user_id=? AND event_id=? AND category=?`).bind(s.user.id, ev.id, d.category).first();
+          if (quota > 0 && n.n >= quota) return json({ error: `Limite atteinte : ${quota} photo${quota > 1 ? "s" : ""} maximum pour cette catégorie. Décochez-en une d'abord.` }, 409);
+          await DB.prepare(`INSERT INTO selections (event_id, user_id, photo_id, category) VALUES (?,?,?,?)`).bind(ev.id, s.user.id, p.id, d.category).run();
+        }
+        const cA = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE user_id=? AND event_id=? AND category='album'`).bind(s.user.id, ev.id).first();
+        const cT = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE user_id=? AND event_id=? AND category='tirages'`).bind(s.user.id, ev.id).first();
+        return json({ ok: true, album: { count: cA.n, max: ev.quota_album }, tirages: { count: cT.n, max: ev.quota_tirages } });
+      }
+
+      /* ---------- ZIP ---------- */
+      if (path === "/zip") {
+        if (!s) return redirect("/");
+        const which = url.searchParams.get("which");
+        let ev = null, list = [];
+        if (s.role === "admin") {
+          ev = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(+(url.searchParams.get("event") || s.event?.id || 0)).first();
+          if (!ev) return json({ error: "événement manquant" }, 400);
+          if (which === "all") list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? AND original_key IS NOT NULL ORDER BY base`).bind(ev.id).all().then(r => r.results);
+        } else if (s.role === "guest") {
+          ev = s.event;
+          if (!ev || !ev.guest_download) return json({ error: "accès refusé" }, 403);
+          list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(ev.id).all().then(r => r.results);
+        } else if (s.role === "client") {
+          ev = s.event;
+          if (!ev || !ev.client_download) return json({ error: "accès refusé" }, 403);
+          list = await DB.prepare(`SELECT p.* FROM selections s JOIN photos p ON p.id=s.photo_id WHERE s.user_id=? AND s.event_id=? ORDER BY p.base`).bind(s.user.id, ev.id).all().then(r => r.results);
+        }
+        if (!list.length) return json({ error: "rien à télécharger" }, 404);
+        const entries = [];
+        for (const p of list) {
+          let key = s.role === "guest" ? (ev.guest_download && p.original_key ? p.original_key : p.preview_key) : (p.original_key || p.preview_key);
+          if (s.role === "client") key = p.original_key || p.preview_key;
+          if (!key) continue;
+          const obj = await BUCKET.get(key);
+          if (obj) entries.push({ name: key.split("/").pop(), bytes: await obj.arrayBuffer().then(b => new Uint8Array(b)) });
+        }
+        if (!entries.length) return json({ error: "fichiers manquants" }, 404);
+        const zipName = `${(ev.couple || "galerie").replace(/[^\w.-]+/g, "_")}${which === "selection" ? "_selection" : ""}.zip`;
+        return zipResponse(entries, zipName);
+      }
+
+      /* ---------- Export CSV (admin) ---------- */
+      m = path.match(/^\/export\/(\d+)\.csv$/);
+      if (m) {
+        if (!s || s.role !== "admin") return json({ error: "non autorisé" }, 403);
+        const rows = await DB.prepare(`SELECT c.email, s.category, p.base FROM selections s JOIN photos p ON p.id=s.photo_id JOIN users c ON c.id=s.user_id WHERE s.event_id=? ORDER BY s.category, p.base`).bind(+m[1]).all();
+        const csv = "categorie,fichier,client\n" + rows.results.map(r => `${r.category},${r.base},${r.email}`).join("\n");
+        return new Response(csv + "\n", { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="selections_${m[1]}.csv"` } });
+      }
+
+      /* ---------- Admin ---------- */
+      if (path.startsWith("/admin")) {
+        if (!s || s.role !== "admin") return redirect("/");
+        if (path === "/admin" || path === "/admin/") return new Response(await adminHome(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        m = path.match(/^\/admin\/event\/(\d+)$/);
+        if (m) return new Response(await adminEvent(+m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        m = path.match(/^\/admin\/gallery\/(\d+)$/);
+        if (m) {
+          const ev = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(+m[1]).first();
+          if (!ev) return redirect("/admin");
+          return new Response(await galleryPage({ event: ev }, "admin-preview"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        }
+        if (path === "/admin/event/new" && isPost) {
+          const f = await formFields();
+          const r = await DB.prepare(`INSERT INTO events (couple, wedding_date) VALUES (?,?)`).bind(f.couple, f.wedding_date || null).run();
+          return redirect(`/admin/event/${r.meta.last_row_id}`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/save$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE events SET couple=?, wedding_date=?, quota_album=?, quota_tirages=?, guest_code=NULLIF(?,''), guest_download=?, client_download=?, active=? WHERE id=?`)
+            .bind(f.couple, f.wedding_date || null, +f.quota_album || 0, +f.quota_tirages || 0, String(f.guest_code || "").trim().toUpperCase(), +f.guest_download, +f.client_download, +f.active, +m[1]).run();
+          return redirect(`/admin/event/${m[1]}?saved`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/reset-code$/);
+        if (m) {
+          await DB.prepare(`UPDATE events SET guest_code=? WHERE id=?`).bind(rnd(6).toUpperCase(), +m[1]).run();
+          return redirect(`/admin/event/${m[1]}`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/delete$/);
+        if (m && isPost) {
+          const id = +m[1];
+          const keys = (await DB.prepare(`SELECT preview_key, original_key FROM photos WHERE event_id=?`).bind(id).all()).results;
+          for (const k of keys) { if (k.preview_key) await BUCKET.delete(k.preview_key); if (k.original_key) await BUCKET.delete(k.original_key); }
+          await DB.batch([DB.prepare(`DELETE FROM selections WHERE event_id=?`).bind(id), DB.prepare(`DELETE FROM photos WHERE event_id=?`).bind(id), DB.prepare(`DELETE FROM users WHERE role='client' AND event_id=?`).bind(id), DB.prepare(`DELETE FROM events WHERE id=?`).bind(id)]);
+          return redirect("/admin");
+        }
+        m = path.match(/^\/admin\/upload\/(\d+)$/);
+        if (m && isPost) {
+          const evId = +m[1];
+          const fd = await req.formData();
+          const kind = fd.get("kind") === "original" ? "original" : "preview";
+          const files = fd.getAll("files").filter(f => f instanceof File);
+          let done = 0;
+          for (const f of files) {
+            const base = f.name.replace(/\.[^.]+$/, "").trim();
+            if (!base) continue;
+            const key = `events/${evId}/${kind}/${encodeURIComponent(base)}--${rnd(6)}${(f.name.match(/\.[^.]+$/) || [".jpg"])[0]}`;
+            await BUCKET.put(key, f.stream(), { httpMetadata: { contentType: f.type || "image/jpeg" } });
+            const col = kind === "preview" ? "preview_key" : "original_key";
+            const scol = kind === "preview" ? "size_preview" : "size_original";
+            await DB.prepare(`INSERT INTO photos (event_id, base, ${col}, ${scol}) VALUES (?,?,?,?)
+              ON CONFLICT(event_id, base) DO UPDATE SET ${col}=excluded.${col}, ${scol}=excluded.${scol}`)
+              .bind(evId, base, key, f.size).run();
+            done++;
+          }
+          return new Response(`${done} photo(s) envoyée(s).`);
+        }
+        if (path === "/admin/client/new" && isPost) {
+          const f = await formFields();
+          const salt = rnd(16);
+          try {
+            await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,?,?,'client')`)
+              .bind(String(f.email).toLowerCase().trim(), salt, await pbkdf2(f.pass, salt), +f.event_id, f.name || null).run();
+          } catch { return new Response(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), { status: 400 }); }
+          return redirect(`/admin/event/${f.event_id}`);
+        }
+        m = path.match(/^\/admin\/client\/(\d+)\/delete$/);
+        if (m && isPost) {
+          const c = await DB.prepare(`SELECT event_id FROM users WHERE id=? AND role='client'`).bind(+m[1]).first();
+          await DB.batch([DB.prepare(`DELETE FROM selections WHERE user_id=?`).bind(+m[1]), DB.prepare(`DELETE FROM users WHERE id=?`).bind(+m[1])]);
+          return redirect(c ? `/admin/event/${c.event_id}` : "/admin");
+        }
+      }
+
+      return redirect("/");
+    } catch (e) {
+      return json({ error: String(e && e.message || e) }, 500);
+    }
+  },
+};

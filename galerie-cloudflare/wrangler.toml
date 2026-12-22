@@ -1,0 +1,25 @@
+# P.A. Galerie — configuration Cloudflare Workers
+# Doc d'installation pas à pas : README.md (dans ce dossier)
+
+name = "pa-galerie"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+# --- Base de données D1 (gratuite) ---
+# Après `wrangler d1 create pa-galerie-db`, copiez l'database_id affiché ici :
+[[d1_databases]]
+binding = "DB"
+database_name = "pa-galerie-db"
+database_id = "REMPLACER_APRES_CREATION"
+
+# --- Stockage photos R2 (10 Go gratuits, sans frais de trafic) ---
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "pa-galerie"
+
+[vars]
+ADMIN_EMAIL = "contact.pacreation@gmail.com"
+
+# --- Secrets (ne JAMAIS les mettre dans ce fichier) ---
+#   wrangler secret put SESSION_SECRET        -> longue chaîne aléatoire (mot de passe long)
+#   wrangler secret put ADMIN_INIT_PASSWORD   -> mot de passe initial du compte photographe

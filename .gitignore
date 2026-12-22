@@ -1,0 +1,13 @@
+# On ne publie sur GitHub que le site et le portail galerie.
+# Tout le reste (sauvegarde de l'ancien site, captures, dossiers d'analyse) reste local.
+/*
+!site/
+!galerie-cloudflare/
+!.github/
+!.gitignore
+!README.md
+
+node_modules/
+.wrangler/
+.DS_Store
+Thumbs.db

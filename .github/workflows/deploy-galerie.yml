@@ -1,0 +1,28 @@
+# Déploie automatiquement le portail galerie (dossier galerie-cloudflare/)
+# sur Cloudflare Workers à chaque modification poussée sur main.
+#
+# Secret à ajouter UNE fois dans GitHub → Settings → Secrets and variables → Actions :
+#   CLOUDFLARE_API_TOKEN  (Cloudflare dashboard → My Profile → API Tokens →
+#                          template "Edit Cloudflare Workers")
+#   CLOUDFLARE_ACCOUNT_ID (affiché en haut à droite du dashboard Cloudflare)
+#
+# Les secrets SESSION_SECRET et ADMIN_INIT_PASSWORD se règlent dans le dashboard
+# Cloudflare : Workers & Pages → pa-galerie → Settings → Variables and Secrets.
+name: Déployer la galerie (Cloudflare)
+
+on:
+  push:
+    branches: [main]
+    paths: ["galerie-cloudflare/**", ".github/workflows/deploy-galerie.yml"]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: galerie-cloudflare
