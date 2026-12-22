@@ -493,7 +493,7 @@ function docItemsTable(items) {
   <tbody>${items.map(x => `<tr><td>${esc(x.l)}</td><td style="text-align:center">${x.q}</td><td style="text-align:right">${money(x.p)}</td><td style="text-align:right">${money(x.q * x.p)}</td></tr>`).join("")}</tbody></table>`;
 }
 const DOC_LEGAL = `TVA non applicable, art. 293 B du CGI (franchise en base de TVA). P.A. Création — SIRET 909 041 378 00011.`;
-function docQuotePage(q, isAdmin) {
+function docQuotePage(q, isAdmin, conId) {
   const items = parseItems(q.items);
   const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
   const urlSign = ORIGIN + "/signq/" + (q.token || "");
@@ -510,7 +510,7 @@ function docQuotePage(q, isAdmin) {
   ${signBlock}
   <p class="legal">${DOC_LEGAL}</p>
   ${shareBox}
-  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : ""}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form>${q.signed_key ? ` <a class="btn small ghost" href="/archive/q/${q.id}">Copie signée archivée</a>` : ""}</p>` : ""}
+  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${conId ? `<a class="btn small ghost" href="/doc/c/${conId}">Voir le contrat lié (n° ${conId})</a> ` : (q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : "")}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form>${q.signed_key ? ` <a class="btn small ghost" href="/archive/q/${q.id}">Copie signée archivée</a>` : ""}</p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p></div>`);
 }
 function docInvoicePage(v, isAdmin) {
@@ -1586,7 +1586,7 @@ export default {
         if (!s) return redirect("/");
         const id = +m[2];
         const mine = (x) => s.role === "admin" || (s.event && x && x.event_id === s.event.id) || docMatchesUser(x, s.user);
-        if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); return html(docQuotePage(x, s.role === "admin")); }
+        if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); const con = s.role === "admin" ? await DB.prepare(`SELECT id FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(id).first() : null; return html(docQuotePage(x, s.role === "admin", con ? con.id : 0)); }
         if (m[1] === "f") { const v = await DB.prepare(`SELECT * FROM invoices WHERE id=?`).bind(id).first(); if (!v) return redirect("/admin/factures"); if (!mine(v)) return redirect("/espace"); return html(docInvoicePage(v, s.role === "admin")); }
         const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false, s.role === "admin"));
       }
