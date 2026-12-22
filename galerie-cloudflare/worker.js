@@ -86,6 +86,7 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN welcome TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN cover_photo_id INTEGER`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN published INTEGER DEFAULT 0`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE photos ADD COLUMN categorie TEXT`).run(); } catch { }
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
@@ -150,6 +151,22 @@ h1,h2,h3{letter-spacing:.01em}
 #lb .close{position:absolute;top:8px;right:16px;background:none;border:0;color:#fff;font-size:2rem;cursor:pointer;line-height:1}
 #lb .close:hover{color:var(--acc)}
 .cell{cursor:zoom-in}
+.pman{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.6rem;position:relative;user-select:none}
+.pcell{position:relative;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:#eee;line-height:0}
+.pcell.sel{border-color:var(--acc);box-shadow:0 0 0 2px #f6ecd8}
+.pcell img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
+.pch{position:absolute;top:6px;left:6px;z-index:2;background:rgba(255,255,255,.88);border-radius:6px;padding:2px 5px;line-height:1;margin:0}
+.pcat{position:absolute;bottom:6px;left:6px;background:rgba(35,28,22,.72);color:#fff;font-size:.66rem;padding:.1rem .5rem;border-radius:999px;letter-spacing:.04em;line-height:1.5}
+.marquee{position:fixed;border:1.5px dashed var(--acc);background:rgba(201,162,75,.14);z-index:90;pointer-events:none}
+.chip-cat{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:.35rem .85rem;font-size:.78rem;font-weight:700;cursor:pointer}
+.chip-cat:hover{border-color:var(--acc)}
+.chip-cat.dragover{background:#f6ecd8;border-color:var(--acc);transform:scale(1.06)}
+.selbar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:.6rem .9rem;margin:.8rem 0}
+.selbar label{display:flex;gap:.3rem;align-items:center;font-size:.85rem}
+.f-cat{border:1px solid var(--line);background:#fff;border-radius:999px;padding:.25rem .7rem;font-size:.75rem;cursor:pointer}
+.f-cat.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.secat{font-size:1.05rem;letter-spacing:.12em;text-transform:uppercase;color:var(--acc2);margin:1.6rem 0 .7rem;display:flex;align-items:center;gap:.7rem}
+.secat::after{content:"";flex:1;height:1px;background:var(--line)}
 #pop{position:fixed;inset:0;background:rgba(35,28,22,.58);z-index:70;display:flex;align-items:center;justify-content:center;padding:1rem}
 #pop .box{background:#fff;max-width:440px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 #pop h2{font-size:1.35rem;margin:0 0 .5rem}
@@ -288,7 +305,7 @@ async function galleryPage(s, mode) {
 </div>`, { who: ev.couple, logout: mode === "client" });
   }
 
-  const cells = photos.map(p => {
+  const cellOf = p => {
     const inA = selAlbum.has(p.id), inT = selTir.has(p.id);
     let tools = "";
     if (mode === "client" && p.preview_key) {
@@ -302,7 +319,19 @@ async function galleryPage(s, mode) {
     return `<div class="cell" data-id="${p.id}">
       ${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="Photo ${esc(p.base)}">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center" class="muted">aperçu à envoyer</div>`}
       ${tools}${dl}</div>`;
-  }).join("");
+  };
+  const anyCat = photos.some(p => p.categorie);
+  let sectionsHtml;
+  if (anyCat) {
+    const cats = [];
+    PHOTO_CATS.forEach(c => { if (photos.some(p => (p.categorie || "") === c)) cats.push(c); });
+    photos.forEach(p => { const c = p.categorie; if (c && cats.indexOf(c) === -1) cats.push(c); });
+    sectionsHtml = cats.map(c => `<h3 class="secat">${esc(c)}</h3><div class="grid">${photos.filter(p => (p.categorie || "") === c).map(cellOf).join("")}</div>`).join("");
+    const nc = photos.filter(p => !p.categorie);
+    if (nc.length) sectionsHtml += `<h3 class="secat">À classer</h3><div class="grid">${nc.map(cellOf).join("")}</div>`;
+  } else {
+    sectionsHtml = `<div class="grid">${photos.map(cellOf).join("")}</div>`;
+  }
 
   const quotaBar = quotasOn ? `
     <div class="counters">
@@ -329,7 +358,7 @@ async function galleryPage(s, mode) {
     <p style="margin:1rem 0 0"><button class="btn" id="popok">C'est parti&nbsp;!</button></p>
   </div></div>
   <script>(function(){var p=document.getElementById('pop');if(!p)return;try{if(localStorage.getItem('pop-${ev.id}')==='1')p.remove()}catch(e){}var b=document.getElementById('popok');if(b)b.onclick=function(){p.remove();try{localStorage.setItem('pop-${ev.id}','1')}catch(e){}}})();</script>` : ""}
-  ${photos.length ? `<div class="grid" id="grid">${cells}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
+  ${photos.length ? `<div id="grid">${sectionsHtml}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
   <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
   <script>
   (function(){
@@ -379,6 +408,9 @@ async function pick(id,cat,btn){
 
 /* Injection minimaliste des liaisons Cloudflare pour les fonctions de rendu */
 let DB, BUCKET, ENV, ORIGIN;
+
+/* Pré-catégories = étapes de la journée de mariage (modifiables ici) */
+const PHOTO_CATS = ["Préparatifs", "Cérémonie", "Cocktail", "Portrait de couple", "Soirée", "Drone", "Famille", "Détails & décor"];
 function bindEnv(env) { DB = env.DB; BUCKET = env.BUCKET; ENV = env; }
 async function env_Photos(eventId) {
   const r = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(eventId).all();
@@ -527,7 +559,87 @@ async function adminEvent(id, q) {
   </div>
 
   <div class="card">
-    <h3>Photos (${nPreview} aperçus / ${nOriginal} originaux)</h3>
+    <h3>Photos (${nPreview} aperçus / ${nOriginal} originaux) — classement par étapes de la journée</h3>
+    <p class="muted" style="margin-top:0"><b>Comment classer :</b> tracez un <b>rectangle avec la souris</b> sur les photos pour les sélectionner (bordure dorée), puis <b>glissez-les sur une étape</b> ci-dessous — ou sélectionnez au clic, puis menu « déplacer vers ». Tout est enregistré immédiatement, <b>brouillon compris</b> (rien à publier pour sauvegarder).</p>
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0">
+      ${PHOTO_CATS.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Déposer les photos sélectionnées ici">${esc(c)}</button>`).join("")}
+      <button type="button" class="chip-cat" data-cat="" title="Retirer la catégorie">— Sans catégorie</button>
+    </div>
+    <div class="selbar" id="selbar" style="display:none">
+      <b><span id="selcount">0</span> photo(s) sélectionnée(s)</b>
+      <label><input type="checkbox" id="selall"> tout sélectionner</label>
+      <span>déplacer vers :</span>
+      <select id="selcatsel"><option value="">— choisir une étape —</option>${PHOTO_CATS.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+      <button type="button" class="btn small" id="selgo">Appliquer</button>
+    </div>
+    <div class="pman" id="pman">${photos.slice(0, 400).map(p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}<span class="pcat">${esc(p.categorie || "—")}</span></div>`).join("")}</div>
+    ${photos.length > 400 ? `<p class="muted">Affichage des 400 premières sur ${photos.length} — triez-les par étape, le reste suivra au rafraîchissement.</p>` : ""}
+    <script>
+    (function () {
+      var grid = document.getElementById('pman'); if (!grid) return;
+      var sel = {}, selbar = document.getElementById('selbar'), cnt = document.getElementById('selcount'), n = 0;
+      function count() { n = 0; for (var k in sel) n++; return n; }
+      function refresh() {
+        var cells = grid.querySelectorAll('.pcell');
+        for (var i = 0; i < cells.length; i++) {
+          var on = !!sel[cells[i].dataset.id];
+          cells[i].classList.toggle('sel', on);
+          cells[i].querySelector('input').checked = on;
+          cells[i].setAttribute('draggable', on ? 'true' : 'false');
+        }
+        cnt.textContent = count();
+        selbar.style.display = count() ? 'flex' : 'none';
+      }
+      function toggle(id) { sel[id] ? delete sel[id] : sel[id] = 1; refresh(); }
+      grid.addEventListener('click', function (e) { var c = e.target.closest('.pcell'); if (c) toggle(c.dataset.id); });
+      var ms = null;
+      grid.addEventListener('mousedown', function (e) {
+        if (e.button !== 0) return;
+        var c = e.target.closest('.pcell');
+        if (c && sel[c.dataset.id]) return; /* laisser partir le drag natif des sélectionnées */
+        e.preventDefault();
+        ms = { x: e.clientX, y: e.clientY, div: document.createElement('div') };
+        ms.div.className = 'marquee'; document.body.appendChild(ms.div);
+      });
+      window.addEventListener('mousemove', function (e) {
+        if (!ms) return;
+        var x = Math.min(e.clientX, ms.x), y = Math.min(e.clientY, ms.y), w = Math.abs(e.clientX - ms.x), h = Math.abs(e.clientY - ms.y);
+        ms.div.style.cssText = 'left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px';
+        if (w + h < 12) return; /* simple clic, pas de rectangle */
+        var cells = grid.querySelectorAll('.pcell');
+        for (var i = 0; i < cells.length; i++) {
+          var r = cells[i].getBoundingClientRect();
+          if (!(r.right < x || r.left > x + w || r.bottom < y || r.top > y + h)) sel[cells[i].dataset.id] = 1;
+        }
+        refresh();
+      });
+      window.addEventListener('mouseup', function () { if (ms) { ms.div.remove(); ms = null; } });
+      function moveTo(cat) {
+        var ids = Object.keys(sel); if (!ids.length) { toast('Sélectionnez d\\'abord des photos'); return; }
+        post('/admin/event/${id}/categorize', { ids: ids.map(Number), cat: cat }).then(function (r) {
+          for (var i = 0; i < ids.length; i++) {
+            var c = grid.querySelector('[data-id="' + ids[i] + '"]');
+            if (c) { c.dataset.cat = cat; c.querySelector('.pcat').textContent = cat || '—'; }
+          }
+          toast(r.n + ' photo(s) classée(s) « ' + (cat || 'sans catégorie') + ' »');
+        }).catch(function (e) { toast(e.message); });
+      }
+      var chips = document.querySelectorAll('.chip-cat');
+      for (var i = 0; i < chips.length; i++) (function (ch) {
+        ch.addEventListener('click', function () { moveTo(ch.dataset.cat); });
+        ch.addEventListener('dragover', function (e) { e.preventDefault(); ch.classList.add('dragover'); });
+        ch.addEventListener('dragleave', function () { ch.classList.remove('dragover'); });
+        ch.addEventListener('drop', function (e) { e.preventDefault(); ch.classList.remove('dragover'); moveTo(ch.dataset.cat); });
+      })(chips[i]);
+      document.getElementById('selgo').onclick = function () { moveTo(document.getElementById('selcatsel').value); };
+      document.getElementById('selall').onchange = function (e) {
+        var cells = grid.querySelectorAll('.pcell:visible');
+        var all = grid.querySelectorAll('.pcell');
+        if (e.target.checked) for (var i = 0; i < all.length; i++) if (all[i].style.display !== 'none') sel[all[i].dataset.id] = 1; else sel = {};
+        refresh();
+      };
+    })();
+    </script>
     <form id="upform" enctype="multipart/form-data">
       <div class="row">
         <div><label>Type d'envoi</label>
@@ -859,6 +971,15 @@ export default {
             done++;
           }
           return new Response(`${done} photo(s) envoyée(s).`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/categorize$/);
+        if (m && isPost) {
+          const d2 = await req.json();
+          const ids = (Array.isArray(d2.ids) ? d2.ids.map(Number).filter(Boolean) : []).slice(0, 800);
+          const cat = String(d2.cat || "").trim().slice(0, 40) || null;
+          const stmt = DB.prepare(`UPDATE photos SET categorie=? WHERE event_id=? AND id=?`);
+          await DB.batch(ids.map(id => stmt.bind(cat, +m[1], id)));
+          return new Response(JSON.stringify({ ok: true, n: ids.length }), { headers: { "Content-Type": "application/json" } });
         }
         if (path === "/admin/client/new" && isPost) {
           const f = await formFields();
