@@ -83,7 +83,9 @@ let dbReady = false;
 async function ensureDb(env) {
   if (dbReady) return;
   await env.DB.batch(INIT_SQL.map(sql => env.DB.prepare(sql)));
-  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN welcome TEXT`).run(); } catch { } // colonne deja presente
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN welcome TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN cover_photo_id INTEGER`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN published INTEGER DEFAULT 0`).run(); } catch { }
   const admin = await env.DB.prepare(`SELECT id FROM users WHERE role='admin' LIMIT 1`).first();
   if (!admin && env.ADMIN_EMAIL && env.ADMIN_INIT_PASSWORD) {
     const salt = rnd(16);
@@ -152,6 +154,18 @@ h1,h2,h3{letter-spacing:.01em}
 #pop .box{background:#fff;max-width:440px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
 #pop h2{font-size:1.35rem;margin:0 0 .5rem}
 #pop .obj{display:inline-block;background:#fbf4e4;border:1px solid var(--acc);color:#7a5a1e;border-radius:999px;padding:.4rem 1rem;font-weight:700;margin:.4rem .15rem}
+.cover-hero{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:1.2rem;box-shadow:var(--sh)}
+.cover-hero img{width:100%;max-height:340px;object-fit:cover;display:block}
+.cover-hero .legende{position:absolute;left:0;right:0;bottom:0;padding:2.2rem 1.3rem .9rem;background:linear-gradient(transparent,rgba(20,16,12,.82));color:#fff;font-family:Georgia,serif;font-size:1.55rem;letter-spacing:.02em}
+.covergrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:.5rem;max-height:280px;overflow:auto;padding:.2rem}
+.covergrid form{margin:0}
+.covergrid button{padding:0;border:2px solid transparent;border-radius:8px;overflow:hidden;cursor:pointer;background:none;line-height:0;width:100%}
+.covergrid button:hover{border-color:var(--line)}
+.covergrid .on{border-color:var(--acc);box-shadow:0 0 0 2px #fff inset}
+.covergrid img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
+.pill{display:inline-block;border-radius:999px;padding:.14rem .8rem;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
+.pill.pub{background:#e8f3e6;color:#2c6e35}
+.pill.draft{background:#efe9df;color:#7a6c58}
 .btn.danger{background:#b3402e}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:1.3rem;margin-bottom:1.2rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}
@@ -234,6 +248,18 @@ async function galleryPage(s, mode) {
   }
   const canDL = mode === "guest" ? !!ev.guest_download : !!ev.client_download;
   const quotasOn = mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0);
+  const cover = ev.cover_photo_id ? photos.find(p => p.id === ev.cover_photo_id && p.preview_key) : null;
+
+  if (mode !== "admin-preview" && !ev.published) {
+    return layout("Galerie en préparation", `
+<div class="wrap" style="padding:3rem 1rem">
+  <div class="card center" style="max-width:520px;margin:0 auto">
+    <h2>Votre galerie est en cours de préparation</h2>
+    <p class="muted">Paul trie et retouche encore les plus belles images de votre journée.<br>Vous recevrez le lien définitif dès la publication — c'est pour très bientôt&nbsp;!</p>
+    <p style="margin-top:1.2rem">${mode === "guest" ? '<a class="btn ghost" href="/">Retour</a>' : '<form method="post" action="/logout" style="display:inline"><button class="btn ghost">Se déconnecter</button></form>'}</p>
+  </div>
+</div>`, { who: ev.couple, logout: mode === "client" });
+  }
 
   const cells = photos.map(p => {
     const inA = selAlbum.has(p.id), inT = selTir.has(p.id);
@@ -260,6 +286,7 @@ async function galleryPage(s, mode) {
 
   return layout(ev.couple, `
 <div class="wrap" style="padding-top:1.6rem;padding-bottom:3rem">
+  ${cover ? `<div class="cover-hero"><img src="/p/${cover.id}/preview" alt=""><div class="legende">${esc(ev.couple)}${ev.wedding_date ? ` <span style="opacity:.75;font-size:.75em">· ${esc(ev.wedding_date)}</span>` : ""}</div></div>` : ""}
   <div class="card" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
     <div><h2 style="margin:0">${esc(ev.couple)}${ev.wedding_date ? ` · ${esc(ev.wedding_date)}` : ""}</h2>
     <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? `Bienvenue sur la galerie de ${esc(ev.couple)} — merci de ne pas partager le code.` : `Bonjour ${esc((s.user && s.user.name) || ev.couple)} — choisissez vos photos, la sélection est enregistrée automatiquement.`}</p></div>
@@ -324,7 +351,7 @@ async function pick(id,cat,btn){
 }
 
 /* Injection minimaliste des liaisons Cloudflare pour les fonctions de rendu */
-let DB, BUCKET, ENV;
+let DB, BUCKET, ENV, ORIGIN;
 function bindEnv(env) { DB = env.DB; BUCKET = env.BUCKET; ENV = env; }
 async function env_Photos(eventId) {
   const r = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(eventId).all();
@@ -339,7 +366,7 @@ async function adminHome() {
     <div class="card">
       <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
         <div>
-          <h3 style="margin:0">${esc(e.couple)} ${e.active ? "" : `<span class="muted">(inactif)</span>`}</h3>
+          <h3 style="margin:0">${esc(e.couple)} ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon</span>`} ${e.active ? "" : `<span class="muted">(inactif)</span>`}</h3>
           <span class="muted">${esc(e.wedding_date || "")} · album ${e.quota_album || "—"} · tirages ${e.quota_tirages || "—"} · code invités ${e.guest_code ? `<b>${esc(e.guest_code)}</b>` : "aucun"}</span>
         </div>
         <div style="display:flex;gap:.4rem;flex-wrap:wrap">
@@ -412,7 +439,7 @@ async function adminAccount(msg, uid) {
 </div>`, { nav: `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`, logout: true });
 }
 
-async function adminEvent(id) {
+async function adminEvent(id, q) {
   const e = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(id).first();
   if (!e) return redirect("/admin");
   const photos = await env_Photos(id);
@@ -452,6 +479,24 @@ async function adminEvent(id) {
       <a class="btn ghost" href="/admin/event/${id}/reset-code">Régénérer le code</a>
       <button class="btn danger" formaction="/admin/event/${id}/delete" onclick="return confirm('Supprimer cet événement, ses photos et sélections ? (les fichiers R2 se suppriment via Cyberduck)')">Supprimer</button></p>
     </form>
+  </div>
+
+  <div class="card">
+    <h3>Publication ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon — invisible pour les clients</span>`}</h3>
+    ${q && q.get("err") === "cover" ? `<p style="color:#b3402e;font-weight:600">Il faut d'abord choisir une photo de couverture (cliquez sur l'une des vignettes ci-dessous).</p>` : ""}
+    ${q && q.get("published") ? `<p style="color:#2c6e35;font-weight:600">Galerie publiée ✓ Vous pouvez partager le lien ci-dessous.</p>` : ""}
+    <p class="muted" style="margin-top:0">Choisissez la <b>photo de couverture</b> (elle habille le haut de la galerie) :</p>
+    ${nPreview ? `<div class="covergrid">${photos.filter(p => p.preview_key).slice(0, 60).map(p => `<form method="post" action="/admin/event/${id}/cover"><button name="photoId" value="${p.id}" class="${e.cover_photo_id === p.id ? "on" : ""}" title="Choisir cette photo"><img src="/p/${p.id}/preview" alt=""></button></form>`).join("")}</div>` : `<p class="muted">Aucun aperçu envoyé pour l'instant — envoyez d'abord les aperçus, puis choisissez la couverture.</p>`}
+    <p style="margin-top:1rem">
+      ${e.published ? `<form method="post" action="/admin/event/${id}/unpublish" style="display:inline"><button class="btn ghost">Retirer de la publication</button></form>` : `<form method="post" action="/admin/event/${id}/publish" style="display:inline"><button class="btn">🌐 Publier la galerie</button></form> <span class="muted">(couverture obligatoire)</span>`}
+    </p>
+    ${e.published ? `
+    <div style="margin-top:1rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem">
+      <b>À transmettre aux clients :</b>
+      <p style="margin:.5rem 0">Adresse : <code>${ORIGIN}/</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${ORIGIN}/');toast('Adresse copiée')">Copier</button>
+      ${e.guest_code ? ` · Code d'accès : <b style="letter-spacing:.15em">${esc(e.guest_code)}</b> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(e.guest_code)}');toast('Code copié')">Copier</button>` : ""}</p>
+      ${e.guest_code ? `<a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Votre galerie photo privée est en ligne : " + ORIGIN + "/ (code daccès : " + e.guest_code + ")")}">Envoyer par WhatsApp</a>` : ""}
+    </div>` : ""}
   </div>
 
   <div class="card">
@@ -551,6 +596,7 @@ export default {
     bindEnv(env);
     await ensureDb(env);
     const url = new URL(req.url);
+    ORIGIN = url.origin;
     const path = url.pathname;
     const isPost = req.method === "POST";
     const s = await session(req, env);
@@ -714,7 +760,26 @@ export default {
           return redirect(`/admin/users?np=${encodeURIComponent(newpw)}&email=${encodeURIComponent(c.email)}`);
         }
         m = path.match(/^\/admin\/event\/(\d+)$/);
-        if (m) return new Response(await adminEvent(+m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (m) return new Response(await adminEvent(+m[1], url.searchParams), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        m = path.match(/^\/admin\/event\/(\d+)\/cover$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE events SET cover_photo_id=? WHERE id=?`).bind(+f.photoId || null, +m[1]).run();
+          return redirect(`/admin/event/${m[1]}`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/publish$/);
+        if (m && isPost) {
+          const ev = await DB.prepare(`SELECT cover_photo_id FROM events WHERE id=?`).bind(+m[1]).first();
+          if (!ev) return redirect("/admin");
+          if (!ev.cover_photo_id) return redirect(`/admin/event/${m[1]}?err=cover`);
+          await DB.prepare(`UPDATE events SET published=1 WHERE id=?`).bind(+m[1]).run();
+          return redirect(`/admin/event/${m[1]}?published`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/unpublish$/);
+        if (m && isPost) {
+          await DB.prepare(`UPDATE events SET published=0 WHERE id=?`).bind(+m[1]).run();
+          return redirect(`/admin/event/${m[1]}`);
+        }
         m = path.match(/^\/admin\/gallery\/(\d+)$/);
         if (m) {
           const ev = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(+m[1]).first();
