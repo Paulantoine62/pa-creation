@@ -3,7 +3,7 @@
   "use strict";
 
   /* ====== RÉGLAGES À PERSONNALISER ====== */
-  var CONTACT_EMAIL = "contact.pacreation@gmail.com"; // ← votre adresse e-mail (formulaire de devis)
+  var CONTACT_EMAIL = "contact@pacreation.fr"; // ← votre adresse e-mail (formulaire de devis)
   /* ======================================= */
 
   /* --- Menu mobile --- */
