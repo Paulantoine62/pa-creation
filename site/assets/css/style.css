@@ -441,3 +441,73 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: 86px; }
   .footer-nav a { padding: .35rem 0; display: inline-block; }
   .scroll-cue { display: none; }
 }
+
+/* ============================================================
+   V3 PREMIUM — direction artistique : sobre, elegant, upmarket
+   ============================================================ */
+:root { --gold: #c9a24b; --gold-soft: #d8b878; --ink-deep: #211c16; }
+
+/* Typographie : titres serif plus grands, interlignes aeres */
+h1, h2, h3 { letter-spacing: -.005em; }
+h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.18; }
+.hero h1 { font-size: clamp(2.3rem, 6.4vw, 4.1rem); font-weight: 500; line-height: 1.05; }
+.hero .hero-sub { letter-spacing: .04em; font-style: italic; }
+
+/* Eyebrows en capitales espacentes avec filet */
+.eyebrow { text-transform: uppercase; letter-spacing: .3em; font-size: .68rem; font-weight: 700; color: var(--accent); }
+.eyebrow::before { content: ""; display: inline-block; width: 26px; height: 1px; background: var(--accent); vertical-align: middle; margin-right: .7em; opacity: .7; }
+
+/* Navigation : discretement luxueuse */
+.nav a:not(.btn) { text-transform: uppercase; font-size: .7rem; letter-spacing: .13em; font-weight: 600; padding-bottom: .5rem; }
+.nav a:not(.btn):hover { border-color: var(--gold); }
+.nav a[aria-current="page"] { border-color: var(--gold); }
+.brand__name { letter-spacing: .03em; font-weight: 600; }
+
+/* Boutons : rectangles fins, capitales, souffle */
+.btn { border-radius: 3px; text-transform: uppercase; letter-spacing: .12em; font-size: .74rem; font-weight: 700; padding: .95rem 1.9rem; border-width: 1.5px; transition: all .22s ease; }
+.btn--sm { padding: .62rem 1.15rem; font-size: .68rem; }
+.btn--accent { background: var(--ink-deep); border-color: var(--ink-deep); }
+.btn--accent:hover { background: var(--gold); border-color: var(--gold); color: #fff; }
+.btn--ghost:hover { background: var(--ink-deep); border-color: var(--ink-deep); }
+
+/* Espace generux */
+.section { padding: 6.5rem 0; }
+.section .lead { letter-spacing: .01em; }
+
+/* Cartes formulaire et formules : filets fins, ombres quasi nulles */
+.form-card { border: 1px solid var(--line); box-shadow: none; border-radius: 10px; }
+.formule { border: 1px solid var(--line); box-shadow: none; border-radius: 10px; padding: 2.2rem 1.9rem; }
+.formule h3 { text-transform: uppercase; letter-spacing: .09em; font-size: 1rem; font-family: inherit; }
+.formule ul { line-height: 1.9; }
+.formule__badge { text-transform: uppercase; letter-spacing: .14em; font-size: .6rem; background: var(--gold); }
+.orn { color: var(--gold); }
+
+/* Photos : coins a peine arrondis, zoom lent et discret */
+.photo-grid img, .photo-grid a { border-radius: 6px; }
+.photo-grid img { transition: transform .8s cubic-bezier(.2,.6,.2,1); }
+.photo-grid a:hover img { transform: scale(1.035); }
+
+/* Temoignages : cartes editorial sans ombre */
+.quote { box-shadow: none; border: 1px solid var(--line); border-top: 2px solid var(--gold); border-radius: 8px; }
+.stars { color: var(--gold); letter-spacing: .18em; }
+
+/* Etapes : numerotation champagne */
+.step { border-top: 1px solid var(--line); padding-top: 1.4rem; }
+.step::before { color: var(--gold); }
+
+/* Hero : puce plus chic, boutons assortis */
+.chip { background: rgba(20,16,10,.55); border: 1px solid rgba(255,255,255,.35); border-radius: 3px; text-transform: uppercase; letter-spacing: .16em; font-size: .64rem; font-weight: 600; backdrop-filter: blur(6px); }
+.hero .btn--accent { background: var(--gold); border-color: var(--gold); }
+.hero .btn--accent:hover { background: #fff; border-color: #fff; color: var(--ink-deep); }
+
+/* Bandeaux */
+.gallery-band h2 { font-weight: 500; }
+.cta-band { background: var(--ink-deep); color: #efe7da; }
+.cta-band h2, .cta-band .lead { color: #f6efe3; }
+.cta-band .btn--ghost { border-color: rgba(246,239,227,.5); color: #f6efe3; }
+.cta-band .btn--ghost:hover { background: #f6efe3; color: var(--ink-deep); }
+
+/* Pied de page encre profonde */
+.site-footer { background: #171310; color: #cbbfae; }
+.site-footer a { color: #e6dccb; }
+.footer-bottom { border-top-color: rgba(255,255,255,.08); }
