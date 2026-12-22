@@ -148,6 +148,10 @@ h1,h2,h3{letter-spacing:.01em}
 #lb .close{position:absolute;top:8px;right:16px;background:none;border:0;color:#fff;font-size:2rem;cursor:pointer;line-height:1}
 #lb .close:hover{color:var(--acc)}
 .cell{cursor:zoom-in}
+#pop{position:fixed;inset:0;background:rgba(35,28,22,.58);z-index:70;display:flex;align-items:center;justify-content:center;padding:1rem}
+#pop .box{background:#fff;max-width:440px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+#pop h2{font-size:1.35rem;margin:0 0 .5rem}
+#pop .obj{display:inline-block;background:#fbf4e4;border:1px solid var(--acc);color:#7a5a1e;border-radius:999px;padding:.4rem 1rem;font-weight:700;margin:.4rem .15rem}
 .btn.danger{background:#b3402e}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh);padding:1.3rem;margin-bottom:1.2rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.8rem}
@@ -258,10 +262,19 @@ async function galleryPage(s, mode) {
 <div class="wrap" style="padding-top:1.6rem;padding-bottom:3rem">
   <div class="card" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
     <div><h2 style="margin:0">${esc(ev.couple)}${ev.wedding_date ? ` · ${esc(ev.wedding_date)}` : ""}</h2>
-    <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? "Accès invités — merci de ne pas partager le code." : "Choisissez vos photos, la sélection est enregistrée automatiquement."}</p></div>
+    <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? `Bienvenue sur la galerie de ${esc(ev.couple)} — merci de ne pas partager le code.` : `Bonjour ${esc((s.user && s.user.name) || ev.couple)} — choisissez vos photos, la sélection est enregistrée automatiquement.`}</p></div>
     ${quotaBar}
   </div>
   ${ev.welcome ? `<div class="welcome">${esc(ev.welcome)}</div>` : ""}
+  ${mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0) ? `
+  <div id="pop"><div class="box">
+    <h2>Bonjour ${esc((s.user && s.user.name) || ev.couple)} 👋</h2>
+    <p>Le plus beau moment est arrivé&nbsp;: <b>choisissez vos photos préférées&nbsp;!</b></p>
+    <p>${ev.quota_album > 0 ? `<span class="obj">📖 ${ev.quota_album} photos pour l'album</span>` : ""}${ev.quota_tirages > 0 ? `<span class="obj">🖼 ${ev.quota_tirages} pour les tirages</span>` : ""}</p>
+    <p class="muted">Touchez les boutons «&nbsp;Album&nbsp;» / «&nbsp;Tirages&nbsp;» directement sur les photos — tout est enregistré automatiquement, vous pouvez revenir quand vous voulez.</p>
+    <p style="margin:1rem 0 0"><button class="btn" id="popok">C'est parti&nbsp;!</button></p>
+  </div></div>
+  <script>(function(){var p=document.getElementById('pop');if(!p)return;try{if(localStorage.getItem('pop-${ev.id}')==='1')p.remove()}catch(e){}var b=document.getElementById('popok');if(b)b.onclick=function(){p.remove();try{localStorage.setItem('pop-${ev.id}','1')}catch(e){}}})();</script>` : ""}
   ${photos.length ? `<div class="grid" id="grid">${cells}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
   <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
   <script>
@@ -460,7 +473,7 @@ async function adminEvent(id) {
 
   <div class="card">
     <h3>Comptes clients (${clients.results.length})</h3>
-    ${clients.results.length ? `<table><tr><th>E-mail</th><th>Nom</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}</td><td>${esc(c.name || "")}</td><td style="text-align:right"><form method="post" action="/admin/client/${c.id}/delete" style="margin:0"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
+    ${clients.results.length ? `<table><tr><th>E-mail</th><th>Prénoms affichés («&nbsp;Bonjour…&nbsp;»)</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}</td><td><form method="post" action="/admin/client/${c.id}/rename" style="display:flex;gap:.4rem;align-items:center"><input name="name" value="${esc(c.name || "")}" placeholder="Jeanne & Rémi" style="max-width:190px"><button class="btn ghost small">OK</button></form></td><td style="text-align:right;white-space:nowrap"><form method="post" action="/admin/client/${c.id}/reset" style="display:inline" onsubmit="return confirm('Nouveau mot de passe pour ${esc(c.email)} ?')"><button class="btn ghost small">Nouveau mot de passe</button></form> <form method="post" action="/admin/client/${c.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
     <form method="post" action="/admin/client/new">
       <input type="hidden" name="event_id" value="${id}">
       <div class="row">
@@ -768,6 +781,13 @@ export default {
           const c = await DB.prepare(`SELECT event_id FROM users WHERE id=? AND role='client'`).bind(+m[1]).first();
           await DB.batch([DB.prepare(`DELETE FROM selections WHERE user_id=?`).bind(+m[1]), DB.prepare(`DELETE FROM users WHERE id=?`).bind(+m[1])]);
           return redirect(c ? `/admin/event/${c.event_id}` : "/admin");
+        }
+        m = path.match(/^\/admin\/client\/(\d+)\/rename$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE users SET name=? WHERE id=? AND role='client'`).bind(String(f.name || "").trim(), +m[1]).run();
+          const c = await DB.prepare(`SELECT event_id FROM users WHERE id=?`).bind(+m[1]).first();
+          return redirect(c && c.event_id ? `/admin/event/${c.event_id}?saved` : "/admin/users");
         }
       }
 
