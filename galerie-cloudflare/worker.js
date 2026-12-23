@@ -104,6 +104,11 @@ const CATALOG = [
 const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat signé"], ["acompte", "Acompte reçu"], ["jourj", "Journée du mariage"], ["galerie", "Galerie livrée"], ["avis", "Votre avis"]];
 const WHATS = "33672515268";
 const CONTACT_MAIL = "contact@" + "pa" + "creation" + ".fr";
+/* e-mail pré-rempli envoyant au client le lien où il crée son profil */
+function inviteMailLink(link) {
+  const body = "Bonjour,\n\nVotre photographe P.A. Création a préparé votre dossier photo.\n\nPour y accéder (devis, contrat, galerie, documents), ouvrez ce lien et choisissez vous-même votre mot de passe :\n\n" + link + "\n\nCe lien ne fonctionne qu'une fois — gardez-le précieusement. En cas de problème, répondez simplement à cet e-mail.\n\nÀ très bientôt,\nPaul — P.A. Création\nPhotographe mariage & drone · Saint-Omer (62)";
+  return `mailto:?subject=${encodeURIComponent("Votre accès à votre dossier photo — P.A. Création")}&body=${encodeURIComponent(body)}`;
+}
 function mailLink(txt) { return `mailto:${CONTACT_MAIL}?subject=${encodeURIComponent("Dossier photo — " + txt)}&body=${encodeURIComponent(txt + "\n\n(Précisez votre nom et la date de votre événement.)\n")}`; }
 function applyRemise(sub, r) { r = Math.min(90, Math.max(0, +r || 0)); return Math.round(sub * (1 - r / 100) * 100) / 100; }
 
@@ -919,20 +924,22 @@ async function adminHome() {
 </div>`, { nav: ADMIN_NAV, logout: true });
 }
 
-async function adminUsers(msg) {
-  const users = await DB.prepare(`SELECT u.id, u.email, u.email2, u.phone, u.phone2, u.role, u.name, u.event_id, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
+async function adminUsers(msg, invUser) {
+  const users = await DB.prepare(`SELECT u.id, u.email, u.email2, u.phone, u.phone2, u.role, u.name, u.event_id, u.invited, u.invite_token, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC LIMIT 100`).all()).results;
+  const attSel = (cur) => `<select name="event_id" style="width:auto;padding:.2rem .4rem;font-size:.8rem"><option value="">— aucun dossier —</option>${events.map(ev2 => `<option value="${ev2.id}" ${String(ev2.id) === String(cur || "") ? "selected" : ""}>${esc(ev2.couple)}</option>`).join("")}</select>`;
   const rows = users.results.map(u => `
     <tr>
-      <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}
+      <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}${u.invited ? ` <span class="pill draft">invitation envoyée</span>` : ""}
         ${u.role === "client" ? `<form method="post" action="/admin/client/${u.id}/contact" style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem;align-items:center">
           <input name="email2" type="email" placeholder="2ᵉ e-mail (moitié)" value="${esc(u.email2 || "")}" style="width:auto;min-width:170px;padding:.25rem .45rem;font-size:.78rem">
           <input name="phone" placeholder="tél. 1" value="${esc(u.phone || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
           <input name="phone2" placeholder="tél. 2" value="${esc(u.phone2 || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
           <button class="btn small ghost">Enregistrer</button></form>` : ""}</td>
-      <td>${u.role === "admin" ? '<span class="badge">photographe</span>' : u.event_id ? `<span class="badge blue">client</span> <span class="muted">${esc(u.couple || "—")}</span>` : `<span class="badge" style="background:#b3402e">inscrit · non relié</span> <form method="post" action="/admin/client/${u.id}/attach" style="display:inline-flex;gap:.3rem;margin-left:.4rem"><select name="event_id" style="width:auto;padding:.2rem .4rem;font-size:.8rem">${events.map(ev2 => `<option value="${ev2.id}">${esc(ev2.couple)}</option>`).join("")}</select><button class="btn small">Relier</button></form>`}</td>
+      <td>${u.role === "admin" ? '<span class="badge">photographe</span>' : `<span class="badge blue">client</span> <form method="post" action="/admin/client/${u.id}/attach" style="display:inline-flex;gap:.35rem;margin-left:.4rem;flex-wrap:wrap;align-items:center">${attSel(u.event_id)}<button class="btn small ${u.event_id ? "ghost" : ""}">${u.event_id ? "Changer de dossier" : "Relier au dossier"}</button></form>${u.event_id ? "" : ` <span class="muted" style="font-size:.8rem">relier = accès à ce dossier et à sa galerie</span>`}`}</td>
       <td style="text-align:right;white-space:nowrap">
         ${u.role === "client" ? `
+          ${u.invited && u.invite_token ? `<a class="btn small" href="${inviteMailLink(ORIGIN + "/activer/" + u.invite_token)}">Renvoyer le lien</a> <a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre accès à votre dossier photo (choisissez vous-même votre mot de passe) : " + ORIGIN + "/activer/" + u.invite_token)}">WhatsApp</a> ` : ""}
           <form method="post" action="/admin/client/${u.id}/reset" style="display:inline" onsubmit="return confirm('R\u00e9initialiser le mot de passe de ${esc(u.email)} ?')">
             <button class="btn small ghost">Nouveau mot de passe</button></form>
           <form method="post" action="/admin/client/${u.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')">
@@ -942,11 +949,26 @@ async function adminUsers(msg) {
   return layout("Utilisateurs", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
   ${msg ? `<div class="card" style="border-left:4px solid var(--acc)">${msg}</div>` : ""}
+  ${invUser ? `<div class="card" style="border:1px solid var(--blue);background:#eef3fa"><b>Lien d'activation créé pour ${esc(invUser.email)} — le client choisira lui-même son mot de passe :</b>
+    <p style="margin:.5rem 0;word-break:break-all"><code>${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}');toast('Lien copié')">Copier</button></p>
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre accès personnel à votre dossier photo (choisissez vous-même votre mot de passe) : " + ORIGIN + "/activer/" + invUser.invite_token)}">Envoyer par WhatsApp</a></div>` : ""}
+  <div class="card">
+    <h3>Créer un profil client — sans devis</h3>
+    <p class="muted" style="margin-top:0">Rattaché tout de suite à un dossier (donc à sa galerie), ou plus tard avec « Relier au dossier » dans le tableau. Le client reçoit un lien d'activation et choisit lui-même son mot de passe.</p>
+    <form method="post" action="/admin/client/new">
+      <div class="row">
+        <div><label>E-mail *</label><input name="email" type="email" required></div>
+        <div><label>Nom (facultatif)</label><input name="name" placeholder="Jeanne & Rémi"></div>
+        <div><label>Dossier galerie</label>${attSel("")}</div>
+      </div>
+      <p style="margin-top:.9rem"><button class="btn">Créer le profil</button></p>
+    </form>
+  </div>
   <div class="card">
     <h3>Tous les comptes</h3>
-    <p class="muted" style="margin-top:0">Les clients se connectent avec leur e-mail (ou leur 2ᵉ e-mail s'ils sont deux sur le compte) + mot de passe. « Nouveau mot de passe » en genere un neuf que vous communiquez au client.</p>
+    <p class="muted" style="margin-top:0">Chaque profil peut être relié (ou changé) à n'importe quel dossier, même s'il n'apparaît dans aucun devis : le client retrouve alors la galerie et les documents de ce dossier.</p>
     <table>
-      <thead><tr><th>Compte</th><th>Rôle</th><th></th></tr></thead>
+      <thead><tr><th>Compte</th><th>Rôle &amp; dossier</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>
@@ -1487,7 +1509,7 @@ async function adminEvent(id, q) {
     <h3>Comptes clients (${clients.results.length})</h3>
     ${invUser ? `<div style="background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:1rem;margin-bottom:.8rem"><b>Lien d'activation créé pour ${esc(invUser.email)} — le client choisira lui-même son mot de passe :</b>
       <p style="margin:.5rem 0;word-break:break-all"><code>${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}');toast('Lien copié')">Copier</button></p>
-      <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre accès personnel à votre dossier photo (choisissez vous-même votre mot de passe) : " + ORIGIN + "/activer/" + invUser.invite_token)}">Envoyer par WhatsApp</a></div>` : ""}
+      <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre accès personnel à votre dossier photo (choisissez vous-même votre mot de passe) : " + ORIGIN + "/activer/" + invUser.invite_token)}">Envoyer par WhatsApp</a> <a class="btn small ghost" href="${inviteMailLink(ORIGIN + "/activer/" + invUser.invite_token)}">Envoyer par e-mail</a></div>` : ""}
     ${clients.results.length ? `<table><tr><th>E-mail</th><th>Prénoms affichés («&nbsp;Bonjour…&nbsp;»)</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}${c.invited ? ` <span class="pill draft">invitation envoyée</span>` : ""}</td><td><form method="post" action="/admin/client/${c.id}/rename" style="display:flex;gap:.4rem;align-items:center"><input name="name" value="${esc(c.name || "")}" placeholder="Jeanne & Rémi" style="max-width:190px"><button class="btn ghost small">OK</button></form></td><td style="text-align:right;white-space:nowrap"><form method="post" action="/admin/client/${c.id}/reset" style="display:inline" onsubmit="return confirm('Nouveau mot de passe pour ${esc(c.email)} ?')"><button class="btn ghost small">Nouveau mot de passe</button></form> <form method="post" action="/admin/client/${c.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
     <form method="post" action="/admin/client/new">
       <input type="hidden" name="event_id" value="${id}">
@@ -1980,8 +2002,10 @@ export default {
         if (path === "/admin/users") {
           const np = url.searchParams.get("np");
           const nm = url.searchParams.get("email");
-          const msg = np ? `Nouveau mot de passe pour <b>${esc(nm || "")}</b> : <code style="font-size:1.05rem;background:#f3ead9;padding:.2rem .6rem;border-radius:6px"><b>${esc(np)}</b></code> — communiquez-le au client, puis retournez sur « Utilisateurs » pour ne plus l'afficher.` : null;
-          return new Response(await adminUsers(msg), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+          let msg = np ? `Nouveau mot de passe pour <b>${esc(nm || "")}</b> : <code style="font-size:1.05rem;background:#f3ead9;padding:.2rem .6rem;border-radius:6px"><b>${esc(np)}</b></code> — communiquez-le au client, puis retournez sur « Utilisateurs » pour ne plus l'afficher.` : null;
+          if (!msg && url.searchParams.get("err") === "email") msg = "Un compte existe déjà avec cet e-mail — utilisez « Relier au dossier » ou « Nouveau mot de passe » sur sa ligne pour le gérer.";
+          const invUser = url.searchParams.get("invite") ? await DB.prepare(`SELECT email, invite_token FROM users WHERE id=? AND invited=1 AND invite_token IS NOT NULL`).bind(+url.searchParams.get("invite")).first() : null;
+          return new Response(await adminUsers(msg, invUser), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         }
         if (path === "/admin/account") return new Response(await adminAccount(url.searchParams.get("ok") ? "Mot de passe mis à jour ✓" : null, s.user.id), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/account/change" && isPost) {
@@ -2090,18 +2114,21 @@ export default {
         if (path === "/admin/client/new" && isPost) {
           const f = await formFields();
           const em = String(f.email || "").toLowerCase().trim();
+          const evId = +f.event_id || null;
+          const back = evId ? `/admin/event/${evId}` : "/admin/users";
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return redirect(`${back}?err=email`);
           if (f.pass) {
             const salt = rnd(16);
             try {
               await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,'client',?,?)`)
-                .bind(em, salt, await pbkdf2(f.pass, salt), +f.event_id || null, f.name || null).run();
-            } catch { return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400); }
-            return redirect(`/admin/event/${f.event_id}`);
+                .bind(em, salt, await pbkdf2(f.pass, salt), evId, String(f.name || "").trim().slice(0, 120) || null).run();
+            } catch { return redirect(`${back}?err=email`); }
+            return redirect(back);
           }
-          const inv = await inviteClient(em, f.name, +f.event_id || null, null);
-          if (inv && inv.exists) return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400);
-          if (inv && inv.token) { const uu = await DB.prepare(`SELECT id FROM users WHERE email=? AND invited=1`).bind(em).first(); return redirect(`/admin/event/${f.event_id}?invite=${uu ? uu.id : ""}`); }
-          return redirect(`/admin/event/${f.event_id}`);
+          const inv = await inviteClient(em, f.name, evId, null);
+          if (inv && inv.exists) return redirect(`${back}?err=email`);
+          if (inv && inv.token) { const uu = await DB.prepare(`SELECT id FROM users WHERE email=? AND invited=1`).bind(em).first(); return redirect(`${back}?invite=${uu ? uu.id : ""}`); }
+          return redirect(back);
         }
         m = path.match(/^\/admin\/client\/(\d+)\/delete$/);
         if (m && isPost) {
