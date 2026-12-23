@@ -103,11 +103,49 @@ const CATALOG = [
 ];
 const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat signé"], ["acompte", "Acompte reçu"], ["jourj", "Journée du mariage"], ["galerie", "Galerie livrée"], ["avis", "Votre avis"]];
 const WHATS = "33672515268";
+const CONTACT_MAIL = "contact@" + "pa" + "creation" + ".fr";
+function mailLink(txt) { return `mailto:${CONTACT_MAIL}?subject=${encodeURIComponent("Dossier photo — " + txt)}&body=${encodeURIComponent(txt + "\n\n(Précisez votre nom et la date de votre événement.)\n")}`; }
+function applyRemise(sub, r) { r = Math.min(90, Math.max(0, +r || 0)); return Math.round(sub * (1 - r / 100) * 100) / 100; }
 
 function money(n) { return (Math.round(+n * 100) / 100).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " €"; }
 function fmtSize(b) { b = +b || 0; return b > 1048576 ? (b / 1048576).toFixed(1).replace(".", ",") + " Mo" : Math.max(1, Math.round(b / 1024)) + " Ko"; }
 function parseItems(j) { try { const a = JSON.parse(j || "[]"); return Array.isArray(a) ? a.map(x => ({ l: String(x.l || "").slice(0, 300), q: Math.max(1, Math.min(999, +x.q || 1)), p: Math.max(0, Math.min(1000000, +x.p || 0)) })).slice(0, 60) : []; } catch { return []; } }
 function itemsTotal(items) { return items.reduce((s, x) => s + x.q * x.p, 0); }
+/* lignes calculées depuis le formulaire express (formules, options, km) — identique à la création et à la modification */
+function expressItems(f) {
+  let items = [];
+  if (f.express) {
+    const fo = CATALOG[0].items[f.express === "gold" ? 1 : 0];
+    items.push({ l: fo.l, q: 1, p: fo.p });
+    const addOpt = (key, idx) => { if (f[key]) { const it = CATALOG[1].items[idx]; items.push({ l: it.l, q: 1, p: it.p }); } };
+    addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hd", 3); addOpt("opt_hsup", 4);
+  } else {
+    items = parseItems(f.items).filter(x => x.l !== CATALOG[1].items[5].l);
+  }
+  const km = Math.max(0, Math.min(2000, +f.km || 0));
+  if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
+  return items;
+}
+function remiseFrom(f) { return Math.min(90, Math.max(0, +f.remise || 0)); }
+/* compte client créé par le photographe : le client choisit lui-même son mot de passe via un lien d'activation */
+async function inviteClient(email, name, eventId, email2) {
+  const em = String(email || "").toLowerCase().trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return null;
+  const clash = await DB.prepare(`SELECT id FROM users WHERE lower(email)=? OR lower(COALESCE(email2,''))=?`).bind(em, em).first();
+  if (clash) return { exists: true };
+  const e2 = String(email2 || "").toLowerCase().trim();
+  let e2ok = null;
+  if (e2 && e2 !== em && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e2)) {
+    const c2 = await DB.prepare(`SELECT id FROM users WHERE lower(email)=? OR lower(COALESCE(email2,''))=?`).bind(e2, e2).first();
+    if (!c2) e2ok = e2;
+  }
+  const tok = rnd(24);
+  try {
+    await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name, email2, invited, invite_token) VALUES (?,?,?,?,?,?,?,1,?)`)
+      .bind(em, rnd(16), rnd(30), "client", eventId || null, String(name || "").trim().slice(0, 120) || null, e2ok, tok).run();
+    return { token: tok };
+  } catch { return { exists: true }; }
+}
 async function setStep(db, evId, k, done) {
   if (!evId) return;
   await db.prepare(`INSERT INTO steps (event_id, k, done, done_at) VALUES (?,?,?,CASE WHEN ?=1 THEN datetime('now') ELSE NULL END)
@@ -134,12 +172,13 @@ async function ensureDb(env) {
   for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 30", "balance_due TEXT", "signed_key TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE contracts ADD COLUMN ${col}`).run(); } catch { }
   }
-  for (const col of ["phone TEXT", "email2 TEXT", "phone2 TEXT"]) {
+  for (const col of ["phone TEXT", "email2 TEXT", "phone2 TEXT", "invited INTEGER DEFAULT 0", "invite_token TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col}`).run(); } catch { }
   }
-  for (const col of ["client_email2 TEXT", "client_phone2 TEXT", "token TEXT", "signed_name TEXT", "signed_at TEXT", "signed_key TEXT"]) {
+  for (const col of ["client_email2 TEXT", "client_phone2 TEXT", "token TEXT", "signed_name TEXT", "signed_at TEXT", "signed_key TEXT", "remise REAL DEFAULT 0"]) {
     try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN ${col}`).run(); } catch { }
   }
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN facture_demandee TEXT`).run(); } catch { }
   try {
     const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
     for (const row of noTok.results) await env.DB.prepare(`UPDATE quotes SET token=? WHERE id=?`).bind(rnd(12), row.id).run();
@@ -257,6 +296,14 @@ h1,h2,h3{letter-spacing:.01em}
 .tl .tstep.done{color:var(--ink)}
 .tl .tstep.done .dot{background:var(--acc)}
 .tl .tstep.done::before{background:var(--acc)}
+.tl .tstep.done .dot::after{content:"✓";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:.68rem;font-weight:800;line-height:1}
+.tl .tstep.now{color:var(--ink)}
+.tl .tstep.now .dot{background:#fff;border:3px solid var(--acc);box-shadow:0 0 0 4px #fbf4e4;animation:pulse 1.8s ease-out infinite}
+.tl .tstep.now::before{background:var(--acc)}
+@keyframes pulse{0%{box-shadow:0 0 0 3px #fbf4e4}70%{box-shadow:0 0 0 8px rgba(201,162,75,.15)}100%{box-shadow:0 0 0 3px #fbf4e4}}
+@media (max-width:640px){.tl{flex-wrap:wrap;gap:.6rem 0}.tl .tstep{flex:1 0 33%;font-size:.68rem}}
+.livetest{position:sticky;bottom:.6rem;background:#fff;border:1.5px solid var(--acc);border-radius:12px;box-shadow:var(--sh);padding:.7rem 1.1rem;display:flex;gap:1rem;align-items:baseline;flex-wrap:wrap;margin-top:1rem}
+.livetest b{font-family:Georgia,serif;font-size:1.5rem}
 .itemrow td{padding:.3rem .4rem}
 .itemrow input,.itemrow select{padding:.35rem .5rem;font-size:.85rem}
 .qtab{width:100%}
@@ -393,10 +440,14 @@ async function espacePage(s) {
   const dossierFiles = ev ? await DB.prepare(`SELECT id, name, size FROM event_files WHERE event_id=? AND visible=1 ORDER BY id DESC`).bind(ev.id).all().then(r => r.results) : [];
   const steps = ev ? (await DB.prepare(`SELECT k, done FROM steps WHERE event_id=?`).bind(ev.id).all()).results : [];
   const myAvis = ev ? await DB.prepare(`SELECT * FROM reviews WHERE event_id=? AND user_id=?`).bind(ev.id, u.id).first() : null;
-  const tl = STEP_DEFS.map(([k, label]) => {
+  let firstTodo = -1;
+  STEP_DEFS.forEach(([k], i) => { if (firstTodo < 0 && !(steps.find(x => x.k === k) || {}).done) firstTodo = i; });
+  const tl = STEP_DEFS.map(([k, label], i) => {
     const st = steps.find(x => x.k === k);
-    return `<div class="tstep ${st && st.done ? "done" : ""}"><div class="dot"></div>${esc(label)}</div>`;
+    const cls = st && st.done ? "done" : (i === firstTodo ? "now" : "");
+    return `<div class="tstep ${cls}"><div class="dot"></div>${esc(label)}</div>`;
   }).join("");
+  const nowLabel = firstTodo >= 0 ? STEP_DEFS[firstTodo][1] : "";
   const docs = [];
   quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.signed_at ? "signé ✓" : q.status, u: `/doc/q/${q.id}`, signer: (!q.signed_at && (q.status === "envoyé" || q.status === "accepté") && q.token) ? `/signq/${q.token}` : "", arch: q.signed_key ? `/archive/q/${q.id}` : "" }));
   contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}`, signer: "", arch: c.signed_key ? `/archive/c/${c.id}` : "" }));
@@ -407,11 +458,13 @@ async function espacePage(s) {
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <h2 style="font-size:1.6rem">Bonjour ${esc(u.name || "")}</h2>
   ${ev ? `<p class="muted" style="margin-top:-.3rem">Dossier <b>${esc(ev.couple)}</b>${ev.wedding_date ? ` · mariage du ${esc(ev.wedding_date)}` : ""}</p>` : `<div class="card" style="border-left:4px solid var(--acc)">Votre compte est créé ✓ Votre photographe va le relier à votre dossier — vous recevrez une notification dès que votre galerie et vos documents y apparaîtront.</div>`}
-  ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div></div>` : ""}
+  ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div>
+    ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape en cours chez votre photographe. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
+  </div>` : ""}
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem">
     <div class="card center">
       <h3>Votre galerie</h3>
-      ${ev && ev.published ? `<p class="muted">Vos photos sont en ligne.</p><a class="btn" style="width:100%" href="/galerie">Ouvrir ma galerie</a>` : `<p class="muted">Elle apparaîtra ici dès que vos photos seront livrées.</p><a class="btn ghost" style="width:100%" href="/galerie">Voir la galerie</a>`}
+      ${ev && ev.published ? `<p class="muted">Vos photos sont en ligne.</p><a class="btn" style="width:100%" href="/galerie">Ouvrir ma galerie</a>` : `<p class="muted"><b style="color:var(--ink)">En cours</b> — elle apparaîtra ici dès que vos photos seront livrées.</p><p style="margin-bottom:0"><a class="btn ghost" style="width:100%" href="/galerie">Voir la galerie</a></p><p class="muted" style="margin:.5rem 0 0;font-size:.8rem">Une question sur la livraison ? <a href="${waLink("Où en est la livraison de nos photos ?")}" target="_blank" rel="noopener">WhatsApp</a> · <a href="${mailLink("Où en est la livraison de nos photos ?")}">e-mail</a></p>`}
     </div>
     <div class="card center">
       <h3>Contacter Paul</h3>
@@ -430,6 +483,9 @@ async function espacePage(s) {
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
     <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
   </div>
+  ${!invoices.length ? `<div class="card"><h3>Votre facture</h3>
+    ${ev && ev.facture_demandee ? `<p style="margin-bottom:0">Votre demande est bien transmise — votre photographe prépare votre facture, elle apparaîtra ici dès qu'elle sera émise.</p>` : ev ? `<p class="muted" style="margin-top:0">La facture n'est pas automatique : demandez-la quand vous en avez besoin (après le devis signé ou pour l'acompte).</p><form method="post" action="/espace/demande-facture" style="margin-bottom:0"><button class="btn">Demander la création de ma facture</button></form>` : `<p class="muted" style="margin-bottom:0">Votre facture apparaîtra ici dès que votre compte sera relié à un dossier.</p>`}
+  </div>` : ""}
   ${dossierFiles.length ? `<div class="card"><h3>Documents de votre dossier</h3>
     <ul style="margin:.3rem 0 0;padding-left:1.2rem">${dossierFiles.map(x => `<li style="margin:.35rem 0"><a href="/docu/${x.id}" target="_blank" rel="noopener">${esc(x.name)}</a> <span class="muted">(${fmtSize(x.size)})</span></li>`).join("")}</ul>
     <p class="muted" style="margin:.6rem 0 0">Votre photographe a déposé ces documents pour vous.</p>
@@ -503,10 +559,17 @@ function docItemsTable(items) {
   <tbody>${items.map(x => `<tr><td>${esc(x.l)}</td><td style="text-align:center">${x.q}</td><td style="text-align:right">${money(x.p)}</td><td style="text-align:right">${money(x.q * x.p)}</td></tr>`).join("")}</tbody></table>`;
 }
 const DOC_LEGAL = `TVA non applicable, art. 293 B du CGI (franchise en base de TVA). P.A. Création — SIRET 909 041 378 00011.`;
-function docQuotePage(q, isAdmin, conId) {
+function docQuotePage(q, isAdmin, conId, accLink) {
   const items = parseItems(q.items);
+  const sub = itemsTotal(items);
+  const remise = +q.remise || 0;
+  const fin = applyRemise(sub, remise);
   const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
   const urlSign = ORIGIN + "/signq/" + (q.token || "");
+  const remiseLine = remise > 0 ? `<p style="text-align:right;margin:.3rem 0;color:#7a5a1e">Remise accordée : <b>${String(remise).replace(".", ",")} %</b> (− ${money(sub - fin)})</p>` : "";
+  const accBox = isAdmin && accLink ? `<div class="no-print" style="margin-top:1.2rem;background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:1rem"><b>Accès à l'espace client — à transmettre (le client choisit lui-même son mot de passe) :</b>
+    <p style="margin:.5rem 0;word-break:break-all"><code>${esc(accLink)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(accLink)}');toast('Lien copié')">Copier</button></p>
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Votre devis est prêt. Voici votre accès personnel (choisissez vous-même votre mot de passe) : " + accLink)}">Envoyer par WhatsApp</a></div>` : "";
   const signBlock = q.signed_at ? `<div style="border:1.5px dashed #cbbfae;border-radius:8px;padding:.9rem 1.2rem;margin-top:1.2rem;text-align:center"><b>Bon pour accord</b><br><span style="font-family:Georgia,serif;font-size:1.1rem">${esc(q.signed_name)}</span><br><span class="muted" style="font-size:.75rem">signé électroniquement le ${esc((q.signed_at || "").slice(0, 16))}</span></div>` : "";
   const shareBox = isAdmin && !q.signed_at && q.token ? `<div class="no-print" style="margin-top:1.2rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature du devis à transmettre :</b>
     <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
@@ -514,13 +577,15 @@ function docQuotePage(q, isAdmin, conId) {
   return layout("Devis " + q.id, `${docHead("Devis", ref, (q.created || "").slice(0, 10))}
   ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue, q.client_email2, q.client_phone2)}
   ${docItemsTable(items)}
-  <p class="tot">Total : ${money(itemsTotal(items))}</p>
+  ${remiseLine}
+  <p class="tot">Total : ${money(fin)}</p>
   ${q.notes ? `<p style="white-space:pre-wrap">${esc(q.notes)}</p>` : ""}
   <p class="muted">Devis gratuit et sans engagement, valable 30 jours. Réservation du créneau confirmée par devis signé + acompte.</p>
   ${signBlock}
   <p class="legal">${DOC_LEGAL}</p>
   ${shareBox}
-  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print">${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${conId ? `<a class="btn small ghost" href="/doc/c/${conId}">Voir le contrat lié (n° ${conId})</a> ` : (q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : "")}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form>${q.signed_key ? ` <a class="btn small ghost" href="/archive/q/${q.id}">Copie signée archivée</a>` : ""}</p>` : ""}
+  ${accBox}
+  ${isAdmin ? `<p style="margin-top:1.2rem" class="no-print"><a class="btn small ghost" href="/admin/devis/${q.id}/edit">Modifier ce devis</a> ${q.status === "brouillon" ? `<form method="post" action="/admin/devis/${q.id}/status" style="display:inline"><input type="hidden" name="status" value="envoyé"><button class="btn small">Marquer envoyé</button></form> ` : ""}${conId ? `<a class="btn small ghost" href="/doc/c/${conId}">Voir le contrat lié (n° ${conId})</a> ` : (q.status !== "signé" && q.status !== "refusé" ? `<a class="btn small ghost" href="/admin/devis/${q.id}/contrat">Générer le contrat à signer</a> ` : "")}<form method="post" action="/admin/devis/${q.id}/to-facture" style="display:inline"><button class="btn small ghost">Convertir en facture</button></form>${q.signed_key ? ` <a class="btn small ghost" href="/archive/q/${q.id}">Copie signée archivée</a>` : ""}</p>` : ""}
   <p style="margin-top:1rem"><button class="btn ghost small" onclick="window.print()">Imprimer / PDF</button> <a class="btn ghost small" href="${isAdmin ? "/admin/devis" : "/espace"}">← Retour</a></p></div>`);
 }
 function docInvoicePage(v, isAdmin) {
@@ -537,7 +602,9 @@ function docInvoicePage(v, isAdmin) {
 function f(t, def) { return `<em class="f">${esc(t || def || "—")}</em>`; }
 function docContractPage(c, signedView, isAdmin) {
   const items = parseItems(c.items);
-  const total = itemsTotal(items);
+  const sub = itemsTotal(items);
+  const total = +c.total || sub;
+  const remNote = sub - total > 0.5 ? ` (${money(sub)} moins une remise accordée de ${money(sub - total)})` : "";
   const pct = c.acompte_pct || 30;
   const ac = Math.round(total * pct) / 100;
   const urlSign = ORIGIN + "/sign/" + c.token;
@@ -554,7 +621,7 @@ function docContractPage(c, signedView, isAdmin) {
   <h2>Article 2 <span>– Déroulement de la prestation</span></h2>
   <p>La prestation sera réalisée le ${f(c.event_date, "00/00/0000")}, à ${f(c.venue, "[nom de la ville]")} de ${f(c.start_t, "00:00")} à ${f(c.end_t, "00:00")}.</p>
   <h2>Article 3 <span>– Prix</span></h2>
-  <p>La prestation sera réalisée pour un prix de ${f(money(total), "X €")}.</p>
+  <p>La prestation sera réalisée pour un prix de ${f(money(total), "X €")}${remNote}.</p>
   <p>Il comprend les frais de déplacement, le travail de prise de vue et le travail de postproduction.</p>
   <p>Ne sont pas compris certains frais annexes éventuels liés à la réalisation de la prestation, comme, par exemple, les frais de stationnement, entrées, péages, etc., qui sont à la charge des Clients.</p>
   <p>De sa propre initiative, ou à la demande des Clients, le Photographe pourra traiter quelques photos, en plus du traitement habituel, d'une façon particulière (noir et blanc), dans la limite d'environ 5 % du nombre total des photos.</p>
@@ -820,11 +887,12 @@ async function env_Photos(eventId) {
 async function adminHome() {
   const events = await DB.prepare(`SELECT * FROM events ORDER BY active DESC, wedding_date DESC, id DESC`).all();
   const nDemandes = (await DB.prepare(`SELECT COUNT(*) n FROM leads WHERE status IN ('nouveau','rappel')`).first()).n;
+  const attenteFact = events.results.filter(e => e.facture_demandee);
   const cards = events.results.map(e => `
     <div class="card">
       <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
         <div>
-          <h3 style="margin:0">${esc(e.couple)} ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon</span>`} ${e.active ? "" : `<span class="muted">(inactif)</span>`}</h3>
+          <h3 style="margin:0">${esc(e.couple)} ${e.published ? `<span class="pill pub">En ligne</span>` : `<span class="pill draft">Brouillon</span>`} ${e.facture_demandee ? `<span class="pill" style="background:#fbeeec;color:#b3402e">facture demandée</span>` : ""} ${e.active ? "" : `<span class="muted">(inactif)</span>`}</h3>
           <span class="muted">${esc(e.wedding_date || "")} · album ${e.quota_album || "—"} · tirages ${e.quota_tirages || "—"} · code invités ${e.guest_code ? `<b>${esc(e.guest_code)}</b>` : "aucun"}</span>
         </div>
         <div style="display:flex;gap:.4rem;flex-wrap:wrap">
@@ -836,6 +904,7 @@ async function adminHome() {
   return layout("Tableau de bord", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
   ${nDemandes ? `<div class="card" style="border-left:4px solid var(--acc);display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><b>${nDemandes} demande${nDemandes > 1 ? "s" : ""} de devis à traiter</b><span class="muted">reçues via le formulaire du site</span><a class="btn small" style="margin-left:auto" href="/admin/demandes">Ouvrir les demandes</a></div>` : ""}
+  ${attenteFact.length ? `<div class="card" style="border-left:4px solid #b3402e;display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><b>${attenteFact.length} dossier${attenteFact.length > 1 ? "s" : ""} attendent une facture</b><span class="muted">le client a demandé « création de la facture »</span>${attenteFact.map(e => ` <a class="btn small" href="/admin/event/${e.id}">${esc(e.couple)}</a>`).join("")}</div>` : ""}
   <div class="card">
     <h3>Nouvel événement</h3>
     <form method="post" action="/admin/event/new">
@@ -944,8 +1013,10 @@ function builderHtml(items) {
       });
       var t = 0; rows.forEach(function(r){ t += r.q * r.p; });
       document.getElementById('itot').textContent = money(t);
+      tb.dataset.sum = t;
+      try { document.dispatchEvent(new Event('pabuilder')); } catch (e) { }
     }
-    tb.addEventListener('input', function(e){ var i=e.target.dataset.i, f=e.target.dataset.f; if(i===undefined)return; rows[i][f] = f==='l' ? e.target.value : (+e.target.value||0); var t=0; rows.forEach(function(r){t+=r.q*r.p;}); document.getElementById('itot').textContent = money(t); });
+    tb.addEventListener('input', function(e){ var i=e.target.dataset.i, f=e.target.dataset.f; if(i===undefined)return; rows[i][f] = f==='l' ? e.target.value : (+e.target.value||0); var t=0; rows.forEach(function(r){t+=r.q*r.p;}); document.getElementById('itot').textContent = money(t); tb.dataset.sum = t; try { document.dispatchEvent(new Event('pabuilder')); } catch (e) { } });
     tb.addEventListener('click', function(e){ var d=e.target.dataset.del; if(d!==undefined){ rows.splice(+d,1); render(); } });
     document.getElementById('addLine').onclick = function(){
       var s = document.getElementById('catSel');
@@ -996,10 +1067,11 @@ async function adminQuotes(q) {
     <td class="doclink"><b>${quoteRef(x)}</b><br><span class="muted">${esc((x.created || "").slice(0, 10))}</span></td>
     <td><b>${esc(x.client_name || "—")}</b>${x.client_email ? `<br><span class="muted">${esc(x.client_email)}</span>` : ""}</td>
     <td>${x.event_id ? `<a href="/admin/event/${x.event_id}">Événement #${x.event_id}</a>` : `<span class="muted">non relié</span>`}</td>
-    <td style="white-space:nowrap"><b>${money(itemsTotal(parseItems(x.items)))}</b></td>
+    <td style="white-space:nowrap"><b>${money(x.total || itemsTotal(parseItems(x.items)))}</b>${+x.remise > 0 ? ` <span class="muted" style="font-size:.78rem">remise ${String(+x.remise).replace(".", ",")} %</span>` : ""}</td>
     <td>${pillStatus(x.status)}</td>
     <td style="text-align:right;white-space:nowrap">
       <a class="btn small ghost" href="/doc/q/${x.id}">Ouvrir</a>
+      <a class="btn small" href="/admin/devis/${x.id}/edit">Modifier</a>
       <a class="btn small ghost" href="/admin/devis/nouveau?copy=${x.id}">Dupliquer</a>
       ${x.status !== "signé" ? `<a class="btn small" href="/admin/devis/${x.id}/contrat">Contrat</a>` : ""}
       <form method="post" action="/admin/devis/${x.id}/to-facture" style="display:inline"><button class="btn small ghost">Facture</button></form>
@@ -1011,21 +1083,25 @@ async function adminQuotes(q) {
     <form method="post" action="/admin/devis/nouveau" style="margin:0"><button class="btn">+ Nouveau devis</button></form></div>
   <div class="card" style="margin-top:1rem"><table>
     <thead><tr><th>Réf.</th><th>Client</th><th>Dossier</th><th>Total</th><th>État</th><th></th></tr></thead><tbody>${table}</tbody></table>
+    <p class="muted" style="margin-bottom:0">Un devis se modifie à tout moment — même signé : la modification efface la signature et le client redonne son accord.</p>
     <p class="muted" style="margin-bottom:0">Astuce : « Contrat » génère le lien de signature en ligne que vous envoyez au client (WhatsApp ou e-mail) ; une fois signé, l'étape « Contrat signé » se coche toute seule dans son espace.</p>
   </div>
 </div>`, { nav: ADMIN_NAV, logout: true });
 }
 
-async function adminQuoteForm(q) {
+async function adminQuoteForm(q, src) {
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC`).all()).results;
-  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "" };
-  if (q && q.get("copy")) {
-    const src = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+q.get("copy")).first();
-    if (src) prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "" };
+  const editId = src ? src.id : 0;
+  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "" };
+  let leadId = "";
+  if (src) {
+    prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "", remise: +src.remise || "" };
+  } else if (q && q.get("copy")) {
+    const cp = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+q.get("copy")).first();
+    if (cp) prefill = { items: parseItems(cp.items), client_name: cp.client_name || "", client_email: cp.client_email || "", client_phone: cp.client_phone || "", client_email2: cp.client_email2 || "", client_phone2: cp.client_phone2 || "", event_date: cp.event_date || "", venue: cp.venue || "", event_id: cp.event_id || "", notes: cp.notes || "", remise: +cp.remise || "" };
   }
   if (q && q.get("e")) prefill.event_id = q.get("e");
-  let leadId = "";
-  if (q && q.get("lead")) {
+  if (!src && q && q.get("lead")) {
     const ld = await DB.prepare(`SELECT * FROM leads WHERE id=?`).bind(+q.get("lead")).first();
     if (ld) {
       leadId = ld.id;
@@ -1037,16 +1113,20 @@ async function adminQuoteForm(q) {
       if (!prefill.notes && ld.msg) prefill.notes = "Demande du site : " + ld.msg;
     }
   }
+  const kmLine = CATALOG[1].items[5].l;
+  const kmPre = (prefill.items.find(x => x.l === kmLine) || {}).q || "";
+  prefill.items = prefill.items.filter(x => x.l !== kmLine);
   const evSel = `<select name="event_id"><option value="">— pas encore de dossier galerie —</option>${events.map(e => `<option value="${e.id}" ${String(prefill.event_id) === String(e.id) ? "selected" : ""}>${esc(e.couple)}</option>`).join("")}</select>`;
   const expert = (prefill.items || []).length > 0;
   const CK = (n, t, p) => `<label style="display:flex;gap:.5rem;align-items:center;font-weight:500;margin:.35rem 0"><input type="checkbox" name="${n}" value="1" style="width:auto">${t} <span class="muted">+ ${money(p)}</span></label>`;
   const O = CATALOG[1].items;
-  return layout("Nouveau devis", `
+  return layout(editId ? "Modifier le devis" : "Nouveau devis", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <p><a href="/admin/devis">← Tous les devis</a></p>
-  <div class="card"><h3>Nouveau devis</h3>
-    <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul.</p>
-    <form method="post" action="/admin/devis/new">
+  <div class="card"><h3>${editId ? `Modifier le devis ${quoteRef(src)}` : "Nouveau devis"}</h3>
+    ${src && src.signed_at ? `<div style="background:#fbeeec;border:1px solid #b3402e;border-radius:8px;padding:.6rem .9rem;margin-bottom:.6rem">Ce devis a déjà été signé par « ${esc(src.signed_name)} ». <b>Le modifier effacera sa signature</b> — le client devra redonner son accord (la copie signée archivée reste dans le dossier).</div>` : ""}
+    <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul.${editId ? " Cocher une formule remplace les lignes actuelles." : ""}</p>
+    <form method="post" action="${editId ? `/admin/devis/${editId}/edit` : "/admin/devis/new"}">
       <div class="row">
         <div><label>Nom des clients *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
         <div><label>1ᵉʳ e-mail</label><input name="client_email" type="email" value="${esc(prefill.client_email)}"></div>
@@ -1060,7 +1140,8 @@ async function adminQuoteForm(q) {
       <div class="row">
         <div><label>Date du mariage / prestation</label><input name="event_date" type="date" value="${esc(prefill.event_date)}"></div>
         <div><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
-        <div><label>Km au-delà de 50 km (facultatif)</label><input name="km" type="number" min="0" max="2000" placeholder="0"></div>
+        <div><label>Km au-delà de 50 km (facultatif)</label><input name="km" id="kmF" type="number" min="0" max="2000" step="1" value="${kmPre}" placeholder="0"></div>
+        <div><label>Remise (%) (facultatif)</label><input name="remise" id="remF" type="number" min="0" max="90" step="1" value="${prefill.remise === "" ? "" : prefill.remise}" placeholder="0"></div>
       </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
       <label style="margin-top:0">Votre formule</label>
@@ -1080,12 +1161,36 @@ async function adminQuoteForm(q) {
       </details>
       ${leadId ? `<input type="hidden" name="lead" value="${leadId}">` : ""}
       <label>Notes affichées sur le devis (facultatif)</label><textarea name="notes" rows="2">${esc(prefill.notes || "")}</textarea>
-      <p style="margin-top:.9rem"><label style="display:flex;gap:.5rem;align-items:center;font-weight:600"><input type="checkbox" name="make_contrat" value="1" style="width:auto"> Générer aussi le contrat et son lien de signature (tout se fait seul)</label></p>
-      <p style="margin-top:1rem"><button class="btn" name="save" value="envoyé">Créer le devis</button>
-      <button class="btn ghost" name="save" value="brouillon">Enregistrer en brouillon</button></p>
+      ${editId ? "" : `<p style="margin-top:.9rem"><label style="display:flex;gap:.5rem;align-items:center;font-weight:600"><input type="checkbox" name="make_contrat" value="1" style="width:auto"> Générer aussi le contrat et son lien de signature (tout se fait seul)</label></p>`}
+      <p style="margin-top:1rem">${editId ? `<button class="btn" name="save" value="keep">Enregistrer les modifications</button>` : `<button class="btn" name="save" value="envoyé">Créer le devis</button>
+      <button class="btn ghost" name="save" value="brouillon">Enregistrer en brouillon</button>`}</p>
     </form>
+    <div class="livetest"><span class="muted">${editId ? "Nouveau total" : "Total à valider"}</span><b id="liveTot">—</b><span class="muted" id="liveRem"></span></div>
   </div>
-</div>`, { nav: ADMIN_NAV, logout: true });
+</div>
+<script>
+(function () {
+  var F = document.querySelector('form');
+  var FORM01 = ${JSON.stringify({ classique: CATALOG[0].items[0].p, gold: CATALOG[0].items[1].p })};
+  var OP = ${JSON.stringify(CATALOG[1].items.map(x => x.p))};
+  var OPT = ["opt_borne", "opt_bornes", "opt_seance", "opt_hd", "opt_hsup"];
+  function mny(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'; }
+  function upd() {
+    if (!F) return;
+    var rem = Math.min(90, Math.max(0, +F.remise.value || 0));
+    var sub = 0, ex = F.express ? F.express.value : "";
+    if (ex) { sub += FORM01[ex] || 0; OPT.forEach(function (n, i) { if (F[n] && F[n].checked) sub += OP[i]; }); }
+    else { var tb = F.querySelector('#itab'); if (tb) sub += +(tb.dataset.sum || 0); }
+    var km = Math.max(0, Math.min(2000, +F.km.value || 0)); if (km) sub += km * OP[5];
+    var fin = Math.round(sub * (1 - rem / 100) * 100) / 100;
+    document.getElementById('liveTot').textContent = mny(fin);
+    document.getElementById('liveRem').textContent = rem > 0 ? ("remise " + rem + " % — soit −" + mny(Math.round((sub - fin) * 100) / 100)) : "";
+  }
+  F.addEventListener('input', upd); F.addEventListener('change', upd);
+  document.addEventListener('pabuilder', upd);
+  upd();
+})();
+</script>`, { nav: ADMIN_NAV, logout: true });
 }
 
 async function adminContratForm(devisId) {
@@ -1124,6 +1229,7 @@ async function adminContratForm(devisId) {
 }
 
 async function adminInvoices() {
+  const attente = (await DB.prepare(`SELECT id, couple FROM events WHERE facture_demandee IS NOT NULL ORDER BY facture_demandee`).all()).results;
   const rows = (await DB.prepare(`SELECT * FROM invoices ORDER BY id DESC LIMIT 200`).all()).results;
   const table = rows.length ? rows.map(x => `<tr>
     <td class="doclink"><b>${invoiceRef(x)}</b><br><span class="muted">${esc((x.created || "").slice(0, 10))}</span></td>
@@ -1136,6 +1242,7 @@ async function adminInvoices() {
       <form method="post" action="/admin/factures/${x.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer cette facture ?')"><button class="btn small danger">✕</button></form></td></tr>`).join("") : `<tr><td colspan="6" class="muted">Aucune facture. Le plus simple : ouvrez un devis et cliquez « Convertir en facture ».</td></tr>`;
   return layout("Factures", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
+  ${attente.length ? `<div class="card" style="border-left:4px solid #b3402e;display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:1rem"><b>${attente.length} client${attente.length > 1 ? "s" : ""} ont demandé la création de leur facture</b>${attente.map(x => ` <a class="btn small" href="/admin/event/${x.id}">${esc(x.couple)}</a>`).join("")} <span class="muted">— émettez la facture (devis « Convertir en facture » ou facture libre) et la demande se range toute seule.</span></div>` : ""}
   <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><h2 style="margin:0;flex:1">Factures</h2>
     <form method="post" action="/admin/factures/nouveau" style="margin:0"><button class="btn">+ Facture libre</button></form></div>
   <div class="card" style="margin-top:1rem"><table>
@@ -1181,7 +1288,7 @@ async function adminEvent(id, q) {
   const e = await DB.prepare(`SELECT * FROM events WHERE id=?`).bind(id).first();
   if (!e) return redirect("/admin");
   const photos = await env_Photos(id);
-  const clients = await DB.prepare(`SELECT id,email,name FROM users WHERE role='client' AND event_id=?`).bind(id).all();
+  const clients = await DB.prepare(`SELECT id,email,name,invited FROM users WHERE role='client' AND event_id=?`).bind(id).all();
   const nAlbum = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE event_id=? AND category='album'`).bind(id).first();
   const nTir = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE event_id=? AND category='tirages'`).bind(id).first();
   const nPreview = photos.filter(p => p.preview_key).length;
@@ -1192,6 +1299,7 @@ async function adminEvent(id, q) {
   const stepsEv = (await DB.prepare(`SELECT k,done FROM steps WHERE event_id=?`).bind(id).all()).results;
   const avisEv = (await DB.prepare(`SELECT r.*, u.email FROM reviews r LEFT JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.id DESC`).bind(id).all()).results;
   const filesEv = (await DB.prepare(`SELECT * FROM event_files WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
+  const invUser = q && q.get("invite") ? await DB.prepare(`SELECT email, invite_token FROM users WHERE id=? AND invited=1 AND invite_token IS NOT NULL`).bind(+q.get("invite")).first() : null;
 
   const code = e.guest_code || rnd(6).toUpperCase();
   const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
@@ -1377,15 +1485,18 @@ async function adminEvent(id, q) {
   <div class="tabpanel" data-panel="clients">
   <div class="card">
     <h3>Comptes clients (${clients.results.length})</h3>
-    ${clients.results.length ? `<table><tr><th>E-mail</th><th>Prénoms affichés («&nbsp;Bonjour…&nbsp;»)</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}</td><td><form method="post" action="/admin/client/${c.id}/rename" style="display:flex;gap:.4rem;align-items:center"><input name="name" value="${esc(c.name || "")}" placeholder="Jeanne & Rémi" style="max-width:190px"><button class="btn ghost small">OK</button></form></td><td style="text-align:right;white-space:nowrap"><form method="post" action="/admin/client/${c.id}/reset" style="display:inline" onsubmit="return confirm('Nouveau mot de passe pour ${esc(c.email)} ?')"><button class="btn ghost small">Nouveau mot de passe</button></form> <form method="post" action="/admin/client/${c.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
+    ${invUser ? `<div style="background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:1rem;margin-bottom:.8rem"><b>Lien d'activation créé pour ${esc(invUser.email)} — le client choisira lui-même son mot de passe :</b>
+      <p style="margin:.5rem 0;word-break:break-all"><code>${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(ORIGIN)}/activer/${esc(invUser.invite_token)}');toast('Lien copié')">Copier</button></p>
+      <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre accès personnel à votre dossier photo (choisissez vous-même votre mot de passe) : " + ORIGIN + "/activer/" + invUser.invite_token)}">Envoyer par WhatsApp</a></div>` : ""}
+    ${clients.results.length ? `<table><tr><th>E-mail</th><th>Prénoms affichés («&nbsp;Bonjour…&nbsp;»)</th><th></th></tr>${clients.results.map(c => `<tr><td>${esc(c.email)}${c.invited ? ` <span class="pill draft">invitation envoyée</span>` : ""}</td><td><form method="post" action="/admin/client/${c.id}/rename" style="display:flex;gap:.4rem;align-items:center"><input name="name" value="${esc(c.name || "")}" placeholder="Jeanne & Rémi" style="max-width:190px"><button class="btn ghost small">OK</button></form></td><td style="text-align:right;white-space:nowrap"><form method="post" action="/admin/client/${c.id}/reset" style="display:inline" onsubmit="return confirm('Nouveau mot de passe pour ${esc(c.email)} ?')"><button class="btn ghost small">Nouveau mot de passe</button></form> <form method="post" action="/admin/client/${c.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce compte et ses selections ?')"><button class="btn danger small">Supprimer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucun compte client pour cet événement.</p>`}
     <form method="post" action="/admin/client/new">
       <input type="hidden" name="event_id" value="${id}">
       <div class="row">
         <div><label>E-mail du client *</label><input name="email" type="email" required></div>
         <div><label>Nom (facultatif)</label><input name="name"></div>
-        <div><label>Mot de passe provisoire *</label><input name="pass" required minlength="6" value="${rnd(8)}"></div>
+        <div><label>Mot de passe provisoire (laisser vide = lien d'activation)</label><input name="pass" minlength="6" placeholder="vide = le client choisit lui-même"></div>
       </div>
-      <p style="margin-top:.9rem"><button class="btn">Créer le compte</button> <span class="muted">Communiquez e-mail + mot de passe aux mariés.</span></p>
+      <p style="margin-top:.9rem"><button class="btn">Créer le compte</button> <span class="muted">Sans mot de passe, un lien d'activation est généré : le client renseigne son e-mail et choisit son mot de passe. Le compte est rattaché à ce dossier — donc à cette galerie.</span></p>
     </form>
   </div>
 
@@ -1533,6 +1644,9 @@ export default {
       /* ---------- Authentification ---------- */
       if (path === "/login" && isPost) {
         const f = await formFields();
+        const em0 = String(f.email || "").toLowerCase().trim();
+        const u0 = em0 ? await DB.prepare(`SELECT invited FROM users WHERE lower(email)=? OR lower(COALESCE(email2,''))=?`).bind(em0, em0).first() : null;
+        if (u0 && u0.invited) return html(portalPage("Votre compte vient d'être créé par votre photographe : il n'a pas encore de mot de passe. Utilisez le lien d'activation qu'il vous a envoyé (il commence par « /activer/ ») pour choisir vous-même votre mot de passe."), 401);
         const u = await login(env, f.email, f.pass);
         if (!u) return html(portalPage("E-mail ou mot de passe incorrect."), 401);
         const token = await signToken(env, { u: u.id, r: u.role });
@@ -1588,6 +1702,35 @@ export default {
           return redirect("/espace", cookieHeader(token));
         } catch { return html(registerPage("Un compte existe déjà avec cet e-mail — connectez-vous plutôt."), 400); }
       }
+      m = path.match(/^\/activer\/([A-Za-z0-9_-]{12,40})$/);
+      if (m) {
+        const actPage = (msg) => layout("Activez votre accès", `
+<section class="hero-login"><div class="card" style="max-width:460px">
+  <h1>Activez votre accès</h1>
+  <p class="muted">${msg || "Votre photographe a créé votre compte. Confirmez votre e-mail et choisissez vous-même votre mot de passe — rien n'est pré-rempli, seul vous le connaissez."}</p>
+  <form method="post">
+    <label>Votre e-mail *</label><input name="email" type="email" required autocomplete="email">
+    <label>Mot de passe (8 caractères minimum) *</label><input name="pass" type="password" minlength="8" required autocomplete="new-password">
+    <label>Confirmer le mot de passe *</label><input name="confirm" type="password" minlength="8" required autocomplete="new-password">
+    <p style="margin-top:1rem"><button class="btn" style="width:100%">Activer mon accès</button></p>
+  </form>
+  <p class="center" style="margin:.8rem 0 0;font-size:.88rem">Lien reçu par erreur ? <a href="/">Se connecter</a></p>
+</div></section>`, { nav: "" });
+        const u = await DB.prepare(`SELECT * FROM users WHERE invited=1 AND invite_token=?`).bind(m[1]).first();
+        if (!u) return html(actPage("Ce lien n'est plus valide (déjà activé ou expiré). Demandez un nouveau lien à votre photographe, ou connectez-vous si votre compte est déjà actif."), 404);
+        if (isPost) {
+          const f = await formFields();
+          if (String(f.pass || "").length < 8) return html(actPage("Mot de passe trop court (8 caractères minimum)."), 400);
+          if (f.pass !== f.confirm) return html(actPage("Les deux mots de passe diffèrent."), 400);
+          const em = String(f.email || "").toLowerCase().trim();
+          if (em !== String(u.email).toLowerCase() && em !== String(u.email2 || "").toLowerCase()) return html(actPage("Cet e-mail ne correspond pas à l'invitation — utilisez l'adresse que votre photographe a enregistrée pour vous."), 400);
+          const salt = rnd(16);
+          await DB.prepare(`UPDATE users SET pass_salt=?, pass_hash=?, invited=0, invite_token=NULL WHERE id=?`).bind(salt, await pbkdf2(f.pass, salt), u.id).run();
+          const token = await signToken(env, { u: u.id, r: "client" });
+          return redirect("/espace", cookieHeader(token));
+        }
+        return html(actPage());
+      }
       if (path === "/espace") {
         if (!s || s.role !== "client") return redirect("/");
         return html(await espacePage(s));
@@ -1612,6 +1755,13 @@ export default {
           .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, s.user.id).run();
         return redirect("/espace");
       }
+      if (path === "/espace/demande-facture" && isPost) {
+        if (!s || s.role !== "client" || !s.event) return redirect("/espace");
+        const hasFact = await DB.prepare(`SELECT id FROM invoices WHERE event_id=? OR lower(client_email)=? LIMIT 1`).bind(s.event.id, s.user.email.toLowerCase()).first();
+        if (hasFact) return redirect("/espace");
+        await DB.prepare(`UPDATE events SET facture_demandee=datetime('now') WHERE id=? AND facture_demandee IS NULL`).bind(s.event.id).run();
+        return redirect("/espace");
+      }
       if (path === "/espace/avis" && isPost) {
         if (!s || s.role !== "client" || !s.event) return redirect("/espace");
         const f = await formFields();
@@ -1627,7 +1777,17 @@ export default {
         if (!s) return redirect("/");
         const id = +m[2];
         const mine = (x) => s.role === "admin" || (s.event && x && x.event_id === s.event.id) || docMatchesUser(x, s.user);
-        if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); const con = s.role === "admin" ? await DB.prepare(`SELECT id FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(id).first() : null; return html(docQuotePage(x, s.role === "admin", con ? con.id : 0)); }
+        if (m[1] === "q") {
+          const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace");
+          const con = s.role === "admin" ? await DB.prepare(`SELECT id FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(id).first() : null;
+          let accLink = "";
+          if (s.role === "admin" && (x.client_email || x.client_email2)) {
+            const inv = await DB.prepare(`SELECT invited, invite_token FROM users WHERE invited=1 AND invite_token IS NOT NULL AND (lower(email)=? OR lower(COALESCE(email2,''))=? OR lower(email)=? OR lower(COALESCE(email2,''))=?) LIMIT 1`)
+              .bind(x.client_email || "§", x.client_email || "§", x.client_email2 || "§", x.client_email2 || "§").first();
+            if (inv && inv.invite_token) accLink = ORIGIN + "/activer/" + inv.invite_token;
+          }
+          return html(docQuotePage(x, s.role === "admin", con ? con.id : 0, accLink));
+        }
         if (m[1] === "f") { const v = await DB.prepare(`SELECT * FROM invoices WHERE id=?`).bind(id).first(); if (!v) return redirect("/admin/factures"); if (!mine(v)) return redirect("/espace"); return html(docInvoicePage(v, s.role === "admin")); }
         const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false, s.role === "admin"));
       }
@@ -1929,11 +2089,18 @@ export default {
         }
         if (path === "/admin/client/new" && isPost) {
           const f = await formFields();
-          const salt = rnd(16);
-          try {
-            await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,'client',?,?)`)
-              .bind(String(f.email).toLowerCase().trim(), salt, await pbkdf2(f.pass, salt), +f.event_id, f.name || null).run();
-          } catch { return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400); }
+          const em = String(f.email || "").toLowerCase().trim();
+          if (f.pass) {
+            const salt = rnd(16);
+            try {
+              await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,'client',?,?)`)
+                .bind(em, salt, await pbkdf2(f.pass, salt), +f.event_id || null, f.name || null).run();
+            } catch { return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400); }
+            return redirect(`/admin/event/${f.event_id}`);
+          }
+          const inv = await inviteClient(em, f.name, +f.event_id || null, null);
+          if (inv && inv.exists) return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400);
+          if (inv && inv.token) { const uu = await DB.prepare(`SELECT id FROM users WHERE email=? AND invited=1`).bind(em).first(); return redirect(`/admin/event/${f.event_id}?invite=${uu ? uu.id : ""}`); }
           return redirect(`/admin/event/${f.event_id}`);
         }
         m = path.match(/^\/admin\/client\/(\d+)\/delete$/);
@@ -1965,20 +2132,9 @@ export default {
         if (path === "/admin/devis/nouveau") return html(await adminQuoteForm(url.searchParams));
         if (path === "/admin/devis/new" && isPost) {
           const f = await formFields();
-          let items;
-          if (f.express) {
-            items = [];
-            const fo = CATALOG[0].items[f.express === "gold" ? 1 : 0];
-            items.push({ l: fo.l, q: 1, p: fo.p });
-            const addOpt = (key, idx) => { if (f[key]) { const it = CATALOG[1].items[idx]; items.push({ l: it.l, q: 1, p: it.p }); } };
-            addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hd", 3); addOpt("opt_hsup", 4);
-            const km = Math.max(0, Math.min(2000, +f.km || 0));
-            if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
-          } else {
-            items = parseItems(f.items);
-            const km = Math.max(0, Math.min(2000, +f.km || 0));
-            if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
-          }
+          const items = expressItems(f);
+          const remise = remiseFrom(f);
+          const total = applyRemise(itemsTotal(items), remise);
           const em1 = String(f.client_email || "").toLowerCase().trim() || null;
           const em2 = String(f.client_email2 || "").toLowerCase().trim() || null;
           let evId = f.event_id ? +f.event_id : null;
@@ -1987,18 +2143,44 @@ export default {
               .bind(em1 || "§", em1 || "§", em2 || "§", em2 || "§").first();
             if (owner) evId = owner.event_id;
           }
-          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), itemsTotal(items), f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12)).run();
+          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise).run();
           const qid = r.meta.last_row_id;
           if (evId && f.save === "envoyé") await setStep(DB, evId, "devis", 1);
           if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(qid, +f.lead).run();
+          if (em1) await inviteClient(em1, f.client_name, evId, em2);
           if (f.make_contrat) {
             const c = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, address, event_date, venue, acompte_pct, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 30, JSON.stringify(items), itemsTotal(items), rnd(12)).run();
+              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 30, JSON.stringify(items), total, rnd(12)).run();
             await DB.prepare(`UPDATE quotes SET status='contrat' WHERE id=?`).bind(qid).run();
             return redirect(`/doc/c/${c.meta.last_row_id}`);
           }
           return redirect(`/doc/q/${qid}`);
+        }
+        m = path.match(/^\/admin\/devis\/(\d+)\/edit$/);
+        if (m) {
+          const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+m[1]).first();
+          if (!x) return redirect("/admin/devis");
+          if (isPost) {
+            const f = await formFields();
+            const items = expressItems(f);
+            const remise = remiseFrom(f);
+            const total = applyRemise(itemsTotal(items), remise);
+            const em1 = String(f.client_email || "").toLowerCase().trim() || null;
+            const em2 = String(f.client_email2 || "").toLowerCase().trim() || null;
+            let evId = f.event_id ? +f.event_id : x.event_id;
+            if (!evId && (em1 || em2)) {
+              const owner = await DB.prepare(`SELECT event_id FROM users WHERE role='client' AND event_id IS NOT NULL AND (lower(email)=? OR lower(COALESCE(email2,''))=?) LIMIT 1`)
+                .bind(em1 || "§", em1 || "§").first();
+              if (owner) evId = owner.event_id;
+            }
+            const wasSigned = !!x.signed_at;
+            await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
+              .bind(String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, x.id).run();
+            if (em1) await inviteClient(em1, f.client_name, evId, em2);
+            return redirect(`/doc/q/${x.id}`);
+          }
+          return html(await adminQuoteForm(null, x));
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/status$/);
         if (m && isPost) {
@@ -2038,6 +2220,7 @@ export default {
           if (!x) return redirect("/admin/devis");
           const r = await DB.prepare(`INSERT INTO invoices (event_id, client_name, client_email, event_date, venue, items, total) VALUES (?,?,?,?,?,?,?)`)
             .bind(x.event_id, x.client_name, x.client_email, x.event_date, x.venue, x.items, x.total).run();
+          if (x.event_id) await DB.prepare(`UPDATE events SET facture_demandee=NULL WHERE id=?`).bind(x.event_id).run();
           return redirect(`/doc/f/${r.meta.last_row_id}`);
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/delete$/);
@@ -2051,6 +2234,7 @@ export default {
           const items = parseItems(f.items);
           const r = await DB.prepare(`INSERT INTO invoices (event_id, client_name, client_email, event_date, venue, items, total) VALUES (?,?,?,?,?,?,?)`)
             .bind(f.event_id ? +f.event_id : null, String(f.client_name).trim().slice(0, 120), String(f.client_email || "").toLowerCase().trim() || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), itemsTotal(items)).run();
+          if (f.event_id) await DB.prepare(`UPDATE events SET facture_demandee=NULL WHERE id=?`).bind(+f.event_id).run();
           return redirect(`/doc/f/${r.meta.last_row_id}`);
         }
         m = path.match(/^\/admin\/factures\/(\d+)\/status$/);
