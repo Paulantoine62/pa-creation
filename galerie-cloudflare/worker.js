@@ -207,6 +207,8 @@ async function ensureDb(env) {
     try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN ${col}`).run(); } catch { }
   }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN facture_demandee TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, photo_id INTEGER NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (user_id, photo_id))`).run(); } catch { }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS photo_cats (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, name))`).run(); } catch { }
   try {
     const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
     for (const row of noTok.results) await env.DB.prepare(`UPDATE quotes SET token=? WHERE id=?`).bind(rnd(12), row.id).run();
@@ -350,6 +352,13 @@ h1,h2,h3{letter-spacing:.01em}
 .psec{margin-bottom:.4rem}
 .pcathead{font-size:.92rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2);margin:1.1rem 0 .5rem;display:flex;gap:.5rem;align-items:baseline}
 .chip-cat .cc{background:var(--ink);color:#fff;border-radius:999px;font-size:.68rem;padding:.05rem .45rem;margin-left:.2rem}
+.chip-cat .ccx{margin-left:.35rem;color:var(--muted);font-weight:800;cursor:pointer;padding:0 .15rem}
+.chip-cat .ccx:hover{color:#c0392b}
+.favbtn{position:absolute;top:6px;left:6px;width:34px;height:34px;border-radius:50%;border:0;background:rgba(255,255,255,.9);color:#777;font-size:1.1rem;line-height:1;cursor:pointer;box-shadow:0 1px 5px rgba(0,0,0,.2);z-index:2}
+.favbtn.on{color:#e0245e;background:#fff}
+.favbtn:active{transform:scale(1.15)}
+.secat .dlcat{margin-left:auto;font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:none;color:var(--acc2);border:1.5px solid var(--line);border-radius:999px;padding:.25rem .7rem;text-decoration:none;background:#fff}
+.secat .dlcat:hover{border-color:var(--acc)}
 .tl{display:flex;margin-top:1rem}
 .tl .tstep{flex:1;text-align:center;position:relative;font-size:.76rem;font-weight:600;color:var(--muted)}
 .tl .tstep::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
@@ -843,10 +852,12 @@ async function galleryPage(s, mode) {
   const ev = s.event;
   const photos = await env_Photos(ev.id);
   const isAdmin = mode === "admin-preview";
-  let selAlbum = new Set(), selTir = new Set();
+  let selAlbum = new Set(), selTir = new Set(), favSet = new Set();
   if (mode === "client") {
     const rows = await DB.prepare(`SELECT photo_id, category FROM selections WHERE user_id=? AND event_id=?`).bind(s.user.id, ev.id).all();
     for (const r of rows.results) (r.category === "album" ? selAlbum : selTir).add(r.photo_id);
+    const fr = await DB.prepare(`SELECT photo_id FROM favorites WHERE user_id=? AND event_id=?`).bind(s.user.id, ev.id).all();
+    for (const r of fr.results) favSet.add(r.photo_id);
   }
   const canDL = mode === "guest" ? !!ev.guest_download : !!ev.client_download;
   const quotasOn = mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0);
@@ -864,7 +875,7 @@ async function galleryPage(s, mode) {
   }
 
   const cellOf = p => {
-    const inA = selAlbum.has(p.id), inT = selTir.has(p.id);
+    const inA = selAlbum.has(p.id), inT = selTir.has(p.id), isF = favSet.has(p.id);
     let tools = "";
     if (mode === "client" && p.preview_key) {
       const btns = [];
@@ -872,11 +883,12 @@ async function galleryPage(s, mode) {
       if (ev.quota_tirages > 0) btns.push(`<button class="${inT ? "on-tirages" : ""}" onclick="pick(${p.id},'tirages',this)">${inT ? "✓ Tirages" : "Tirages"}</button>`);
       if (btns.length) tools = `<div class="tick">${btns.join("")}</div>`;
     }
-    const dl = canDL && (mode === "admin-preview" || inA || inT || mode === "guest") ?
+    const heart = mode === "client" && p.preview_key ? `<button class="favbtn${isF ? " on" : ""}" onclick="fav(${p.id},this)" title="${isF ? "Retirer de mes favoris" : "Ajouter à mes photos préférées"}" aria-label="Photo préférée">${isF ? "♥" : "♡"}</button>` : "";
+    const dl = canDL ?
       `<a class="btn small" style="position:absolute;bottom:8px;right:8px" href="/p/${p.id}/download">Télécharger</a>` : "";
-    return `<div class="cell" data-id="${p.id}">
+    return `<div class="cell" data-id="${p.id}" data-fav="${isF ? 1 : 0}">
       ${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="Photo ${esc(p.base)}">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center" class="muted">aperçu à envoyer</div>`}
-      ${tools}${dl}</div>`;
+      ${heart}${tools}${dl}</div>`;
   };
   const anyCat = photos.some(p => p.categorie);
   let sectionsHtml;
@@ -884,19 +896,25 @@ async function galleryPage(s, mode) {
     const cats = [];
     PHOTO_CATS.forEach(c => { if (photos.some(p => (p.categorie || "") === c)) cats.push(c); });
     photos.forEach(p => { const c = p.categorie; if (c && cats.indexOf(c) === -1) cats.push(c); });
-    sectionsHtml = cats.map(c => `<h3 class="secat">${esc(c)}</h3><div class="grid">${photos.filter(p => (p.categorie || "") === c).map(cellOf).join("")}</div>`).join("");
+    const dlCat = (c) => canDL && mode !== "admin-preview" ? `<a class="dlcat" href="/zip?which=cat&amp;cat=${encodeURIComponent(c)}">Télécharger cette catégorie</a>` : "";
+    sectionsHtml = cats.map(c => `<h3 class="secat">${esc(c)}${dlCat(c)}</h3><div class="grid">${photos.filter(p => (p.categorie || "") === c).map(cellOf).join("")}</div>`).join("");
     const nc = photos.filter(p => !p.categorie);
     if (nc.length) sectionsHtml += `<h3 class="secat">À classer</h3><div class="grid">${nc.map(cellOf).join("")}</div>`;
   } else {
     sectionsHtml = `<div class="grid">${photos.map(cellOf).join("")}</div>`;
   }
 
-  const quotaBar = quotasOn ? `
+  const dlBtns = canDL && mode !== "admin-preview" ? `
+      <a class="btn small ghost" href="/zip?which=all">Tout l'album (ZIP)</a>
+      ${mode === "client" ? `<a class="btn small ghost" href="/zip?which=fav">Mes favoris (ZIP)</a>` : ""}
+      ${quotasOn && mode === "client" ? `<a class="btn small" href="/zip?which=selection">Ma sélection album/tirages</a>` : ""}` : "";
+  const quotaBar = photos.length && (mode === "client" || (canDL && mode === "guest")) ? `
     <div class="counters">
       ${ev.quota_album ? `<span class="badge" id="c-album">Album : ${selAlbum.size} / ${ev.quota_album}</span>` : ""}
       ${ev.quota_tirages ? `<span class="badge blue" id="c-tirages">Tirages : ${selTir.size} / ${ev.quota_tirages}</span>` : ""}
-      ${canDL ? `<a class="btn small" href="/zip?which=selection">Télécharger ma sélection</a>` : ""}
-    </div>` : (canDL && mode === "guest" ? `<a class="btn" href="/zip?which=all">Tout télécharger (ZIP)</a>` : "");
+      ${mode === "client" ? `<span class="badge" id="c-fav">Favoris : ${favSet.size}</span>` : ""}
+      ${dlBtns}
+    </div>` : "";
 
   return layout(ev.couple, `
 <div class="wrap" style="padding-top:1.6rem;padding-bottom:3rem">
@@ -916,6 +934,11 @@ async function galleryPage(s, mode) {
     <p style="margin:1rem 0 0"><button class="btn" id="popok">C'est parti&nbsp;!</button></p>
   </div></div>
   <script>(function(){var p=document.getElementById('pop');if(!p)return;try{if(localStorage.getItem('pop-${ev.id}')==='1')p.remove()}catch(e){}var b=document.getElementById('popok');if(b)b.onclick=function(){p.remove();try{localStorage.setItem('pop-${ev.id}','1')}catch(e){}}})();</script>` : ""}
+  ${mode === "client" && photos.length ? `<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.9rem 0 .3rem" id="favbar">
+    <button class="f-cat on" data-v="all">Toutes les photos</button>
+    <button class="f-cat" data-v="fav" id="favtab">Mes favoris (<span id="favcount">${favSet.size}</span>)</button>
+  </div>
+  <p class="muted" id="favempty" style="display:none">Aucun favori pour l'instant — touche le petit cœur en haut à gauche d'une photo pour le retrouver ici.</p>` : ""}
   ${photos.length ? `<div id="grid">${sectionsHtml}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
   <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
   <script>
@@ -959,6 +982,35 @@ async function pick(id,cat,btn){
     });
   }catch(e){toast(e.message)}
 }
+async function fav(id,btn){
+  try{
+    const j=await post('/api/fav',{photoId:id});
+    btn.classList.toggle('on',j.on);btn.textContent=j.on?'♥':'♡';
+    btn.title=j.on?'Retirer de mes favoris':'Ajouter à mes photos préférées';
+    const cell=btn.closest('.cell');cell.dataset.fav=j.on?'1':'0';
+    const fc=document.getElementById('favcount');if(fc)fc.textContent=j.count;
+    const fb=document.getElementById('c-fav');if(fb)fb.textContent='Favoris : '+j.count;
+    const tab=document.getElementById('favtab');
+    if(tab&&tab.classList.contains('on')&&!j.on)cell.style.display='none';
+    toast(j.on?'Ajoutée à vos favoris — vous la retrouverez dans l’onglet « Mes favoris »':'Retirée de vos favoris');
+  }catch(e){toast(e.message)}
+}
+(function(){
+  var tab=document.getElementById('favtab');if(!tab)return;
+  var chips=document.querySelectorAll('#favbar .f-cat');
+  function apply(v){
+    chips.forEach(function(c){c.classList.toggle('on',c.dataset.v===v)});
+    var cells=document.querySelectorAll('#grid .cell'),shown=0;
+    cells.forEach(function(c){var ok=(v==='all')||c.dataset.fav==='1';c.style.display=ok?'':'none';if(ok)shown++;});
+    document.querySelectorAll('#grid .secat').forEach(function(h){
+      var g=h.nextElementSibling;
+      var vis=g&&[].some.call(g.querySelectorAll('.cell'),function(c){return c.style.display!=='none'});
+      h.style.display=vis?'':'none';if(g)g.style.display=vis?'':'none';
+    });
+    document.getElementById('favempty').style.display=(v==='fav'&&!shown)?'':'none';
+  }
+  chips.forEach(function(c){c.onclick=function(){apply(c.dataset.v)}});
+})();
 </script>` : ""}`, mode === "client" ? { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: esc((s.user && s.user.name) || ""), avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : mode === "guest" ? { logout: true } : {});
 
   // NB : env_Photos/DB sont injectés par closure via globalRuntime (voir plus bas)
@@ -1481,7 +1533,9 @@ async function adminEvent(id, q) {
 
   const code = e.guest_code || rnd(6).toUpperCase();
   const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<form method="post" action="/admin/event/${id}/cover" class="covform"><button name="photoId" value="${p.id}" class="covflag${e.cover_photo_id === p.id ? " on" : ""}" title="${e.cover_photo_id === p.id ? "Photo de couverture actuelle — cliquer pour l'enlever" : "Choisir cette photo comme couverture"}">UNE</button></form>` : ""}${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
-  const catList = PHOTO_CATS.slice();
+  const customCats = (await DB.prepare(`SELECT name FROM photo_cats WHERE event_id=? ORDER BY id`).bind(id).all()).results.map(r => r.name);
+  const allCats = PHOTO_CATS.concat(customCats.filter(c => PHOTO_CATS.indexOf(c) === -1));
+  const catList = allCats.slice();
   photos.forEach(p => { const c = p.categorie; if (c && catList.indexOf(c) === -1) catList.push(c); });
   catList.push("");
   const pmanHtml = catList.map(c => {
@@ -1559,15 +1613,16 @@ async function adminEvent(id, q) {
   <div class="card">
     <h3>Photos (${nPreview} aperçus / ${nOriginal} originaux) — classement par étapes de la journée</h3>
     <p class="muted" style="margin-top:0"><b>Comment classer :</b> tracez un <b>rectangle avec la souris</b> sur les photos pour les sélectionner (bordure dorée), puis <b>glissez-les sur une étape</b> ci-dessous — ou sélectionnez au clic, puis menu « déplacer vers ». Tout est enregistré immédiatement, <b>brouillon compris</b> (rien à publier pour sauvegarder).</p>
-    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0">
-      ${PHOTO_CATS.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Cliquer = classer la sélection ici · ou glisser-déposer les photos dessus">${esc(c)} <span class="cc">${photos.filter(p => (p.categorie || "") === c).length}</span></button>`).join("")}
+    <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0;align-items:center">
+      ${allCats.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Cliquer = classer la sélection ici · ou glisser-déposer les photos dessus">${esc(c)} <span class="cc">${photos.filter(p => (p.categorie || "") === c).length}</span>${customCats.indexOf(c) !== -1 ? `<span class="ccx" data-n="${esc(c)}" title="Supprimer cette catégorie perso">✕</span>` : ""}</button>`).join("")}
       <button type="button" class="chip-cat" data-cat="" title="Retirer la catégorie">— Sans catégorie <span class="cc">${photos.filter(p => !p.categorie).length}</span></button>
+      <span style="display:inline-flex;gap:.3rem;align-items:center;margin-left:.4rem"><input id="newcat" maxlength="30" placeholder="Nouvelle catégorie (ex : Feu d'artifice)" style="padding:.4rem .6rem;border:1.5px solid var(--line);border-radius:999px;font:inherit;font-size:.78rem;width:230px"><button type="button" class="btn small" id="addcatbtn">+ Créer</button></span>
     </div>
     <div class="selbar" id="selbar" style="display:none">
       <b><span id="selcount">0</span> photo(s) sélectionnée(s)</b>
       <label><input type="checkbox" id="selall"> tout sélectionner</label>
       <span>déplacer vers :</span>
-      <select id="selcatsel"><option value="">— choisir une étape —</option>${PHOTO_CATS.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+      <select id="selcatsel"><option value="">— choisir une étape —</option>${allCats.map(c => `<option>${esc(c)}</option>`).join("")}</select>
       <button type="button" class="btn small" id="selgo">Appliquer</button>
     </div>
     <div class="pmanwrap" id="pman">${pmanHtml}</div>
@@ -1638,6 +1693,23 @@ async function adminEvent(id, q) {
         ch.addEventListener('dragleave', function () { ch.classList.remove('dragover'); });
         ch.addEventListener('drop', function (e) { e.preventDefault(); ch.classList.remove('dragover'); moveTo(ch.dataset.cat); });
       })(chips[i]);
+      var ccx = document.querySelectorAll('.ccx');
+      for (var xi = 0; xi < ccx.length; xi++) (function (x) {
+        x.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (!confirm('Supprimer la catégorie « ' + x.dataset.n + ' » ? Les photos retourneront en « Sans catégorie ».')) return;
+          post('/admin/event/${id}/cats/del', { name: x.dataset.n }).then(function () { location.reload(); }).catch(function (er) { toast(er.message); });
+        });
+      })(ccx[xi]);
+      var ab = document.getElementById('addcatbtn');
+      function addCat() {
+        var inp = document.getElementById('newcat'); var v = (inp.value || '').trim();
+        if (!v) { toast('Tapez d\\'abord un nom de catégorie'); return; }
+        post('/admin/event/${id}/cats', { name: v }).then(function () { location.reload(); }).catch(function (er) { toast(er.message); });
+      }
+      if (ab) ab.onclick = addCat;
+      var ncIn = document.getElementById('newcat');
+      if (ncIn) ncIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addCat(); } });
       document.getElementById('selgo').onclick = function () { moveTo(document.getElementById('selcatsel').value); };
       document.getElementById('selall').onchange = function (e) {
         var cells = grid.querySelectorAll('.pcell:visible');
@@ -2162,6 +2234,22 @@ export default {
         return json({ ok: true, album: { count: cA.n, max: ev.quota_album }, tirages: { count: cT.n, max: ev.quota_tirages } });
       }
 
+      /* ---------- Favoris (cœur) ---------- */
+      if (path === "/api/fav" && isPost) {
+        if (!s || s.role !== "client") return json({ error: "non autorisé" }, 403);
+        const d = await req.json();
+        const ev = s.event;
+        if (!ev) return json({ error: "hors service" }, 400);
+        const p = await DB.prepare(`SELECT id FROM photos WHERE id=? AND event_id=?`).bind(d.photoId, ev.id).first();
+        if (!p) return json({ error: "photo inconnue" }, 404);
+        const cur = await DB.prepare(`SELECT id FROM favorites WHERE user_id=? AND photo_id=?`).bind(s.user.id, p.id).first();
+        let on = false;
+        if (cur) await DB.prepare(`DELETE FROM favorites WHERE id=?`).bind(cur.id).run();
+        else { await DB.prepare(`INSERT INTO favorites (event_id, user_id, photo_id) VALUES (?,?,?)`).bind(ev.id, s.user.id, p.id).run(); on = true; }
+        const c = await DB.prepare(`SELECT COUNT(*) n FROM favorites WHERE user_id=? AND event_id=?`).bind(s.user.id, ev.id).first();
+        return json({ ok: true, on, count: c.n });
+      }
+
       /* ---------- ZIP ---------- */
       if (path === "/zip") {
         if (!s) return redirect("/");
@@ -2174,23 +2262,29 @@ export default {
         } else if (s.role === "guest") {
           ev = s.event;
           if (!ev || !ev.guest_download) return json({ error: "accès refusé" }, 403);
-          list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(ev.id).all().then(r => r.results);
+          if (which === "cat") list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? AND categorie=? ORDER BY base`).bind(ev.id, url.searchParams.get("cat") || "").all().then(r => r.results);
+          else list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? ORDER BY base`).bind(ev.id).all().then(r => r.results);
         } else if (s.role === "client") {
           ev = s.event;
           if (!ev || !ev.client_download) return json({ error: "accès refusé" }, 403);
-          list = await DB.prepare(`SELECT p.* FROM selections s JOIN photos p ON p.id=s.photo_id WHERE s.user_id=? AND s.event_id=? ORDER BY p.base`).bind(s.user.id, ev.id).all().then(r => r.results);
+          if (which === "all") list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? AND (original_key IS NOT NULL OR preview_key IS NOT NULL) ORDER BY base`).bind(ev.id).all().then(r => r.results);
+          else if (which === "fav") list = await DB.prepare(`SELECT p.* FROM favorites f JOIN photos p ON p.id=f.photo_id WHERE f.user_id=? AND f.event_id=? ORDER BY p.base`).bind(s.user.id, ev.id).all().then(r => r.results);
+          else if (which === "cat") list = await DB.prepare(`SELECT * FROM photos WHERE event_id=? AND categorie=? ORDER BY base`).bind(ev.id, url.searchParams.get("cat") || "").all().then(r => r.results);
+          else list = await DB.prepare(`SELECT p.* FROM selections s JOIN photos p ON p.id=s.photo_id WHERE s.user_id=? AND s.event_id=? ORDER BY p.base`).bind(s.user.id, ev.id).all().then(r => r.results);
         }
-        if (!list.length) return json({ error: "rien à télécharger" }, 404);
+        if (!list.length) return json({ error: "rien à télécharger — sélectionnez d'abord des photos (cœur ou sélection)" }, 404);
+        const totalBytes = list.reduce((a, p) => a + (p.original_key ? (p.size_original || 0) : (p.size_preview || 0)), 0);
+        if (totalBytes > 115 * 1024 * 1024) return json({ error: "Archive trop volumineuse pour un seul envoi — téléchargez par catégorie, ou photo par photo." }, 413);
         const entries = [];
         for (const p of list) {
           let key = s.role === "guest" ? (ev.guest_download && p.original_key ? p.original_key : p.preview_key) : (p.original_key || p.preview_key);
-          if (s.role === "client") key = p.original_key || p.preview_key;
           if (!key) continue;
           const obj = await BUCKET.get(key);
           if (obj) entries.push({ name: key.split("/").pop(), bytes: await obj.arrayBuffer().then(b => new Uint8Array(b)) });
         }
         if (!entries.length) return json({ error: "fichiers manquants" }, 404);
-        const zipName = `${(ev.couple || "galerie").replace(/[^\w.-]+/g, "_")}${which === "selection" ? "_selection" : ""}.zip`;
+        const suf = which === "selection" ? "_selection" : which === "fav" ? "_favoris" : which === "cat" ? "_" + String(url.searchParams.get("cat") || "categorie").replace(/[^\w-]+/g, "_") : "";
+        const zipName = `${(ev.couple || "galerie").replace(/[^\w.-]+/g, "_")}${suf}.zip`;
         return zipResponse(entries, zipName);
       }
 
@@ -2334,6 +2428,23 @@ export default {
             done++;
           }
           return new Response(`${done} photo(s) envoyée(s).`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/cats$/);
+        if (m && isPost) {
+          const d2 = await req.json();
+          const name = String(d2.name || "").trim().replace(/\s+/g, " ").slice(0, 40);
+          if (!name) return json({ error: "Le nom de la catégorie est vide" }, 400);
+          const low = name.toLowerCase();
+          if (PHOTO_CATS.some(c => c.toLowerCase() === low)) return json({ error: "Cette catégorie existe déjà" }, 400);
+          const ex = await DB.prepare(`SELECT id FROM photo_cats WHERE event_id=? AND lower(name)=?`).bind(+m[1], low).first();
+          if (!ex) await DB.prepare(`INSERT INTO photo_cats (event_id, name) VALUES (?,?)`).bind(+m[1], name).run();
+          return json({ ok: true });
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/cats\/del$/);
+        if (m && isPost) {
+          const d2 = await req.json();
+          await DB.prepare(`DELETE FROM photo_cats WHERE event_id=? AND lower(name)=?`).bind(+m[1], String(d2.name || "").toLowerCase()).run();
+          return json({ ok: true });
         }
         m = path.match(/^\/admin\/event\/(\d+)\/categorize$/);
         if (m && isPost) {
