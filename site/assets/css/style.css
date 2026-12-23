@@ -111,7 +111,9 @@ a { color: var(--accent-dark); }
   .brand img { width: 40px; height: 40px; }
 }
 @media (max-width: 1080px) {
-  .nav-toggle { display: block; }
+  .nav-toggle { display: block; order: 3; margin-left: auto; padding: 1rem .4rem; }
+  .lang-switch { order: 2; margin-left: .15rem; }
+  .brand { order: 1; }
   .nav {
     position: absolute; top: 100%; left: 0; right: 0;
     background: var(--bg); border-bottom: 1px solid var(--line);
