@@ -83,6 +83,7 @@ const INIT_SQL = [
   `CREATE TABLE IF NOT EXISTS steps (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, k TEXT NOT NULL, done INTEGER DEFAULT 0, done_at TEXT, UNIQUE (event_id, k))`,
   `CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER, stars INTEGER DEFAULT 5, text TEXT, created TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, phone TEXT, ev_date TEXT, place TEXT, msg TEXT, status TEXT DEFAULT 'nouveau', devis_id INTEGER, event_id INTEGER, created TEXT DEFAULT (datetime('now')), ip TEXT)`,
+  `CREATE TABLE IF NOT EXISTS event_files (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, size INTEGER DEFAULT 0, ctype TEXT, visible INTEGER DEFAULT 1, created TEXT DEFAULT (datetime('now')))`,
 ];
 
 /* Catalogue maison (aligné sur la page tarifs du site) — sert aux devis & factures */
@@ -104,6 +105,7 @@ const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat sign
 const WHATS = "33672515268";
 
 function money(n) { return (Math.round(+n * 100) / 100).toLocaleString("fr-FR", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " €"; }
+function fmtSize(b) { b = +b || 0; return b > 1048576 ? (b / 1048576).toFixed(1).replace(".", ",") + " Mo" : Math.max(1, Math.round(b / 1024)) + " Ko"; }
 function parseItems(j) { try { const a = JSON.parse(j || "[]"); return Array.isArray(a) ? a.map(x => ({ l: String(x.l || "").slice(0, 300), q: Math.max(1, Math.min(999, +x.q || 1)), p: Math.max(0, Math.min(1000000, +x.p || 0)) })).slice(0, 60) : []; } catch { return []; } }
 function itemsTotal(items) { return items.reduce((s, x) => s + x.q * x.p, 0); }
 async function setStep(db, evId, k, done) {
@@ -388,6 +390,7 @@ async function espacePage(s) {
   const quotes = await qDocs("quotes", true);
   const invoices = await qDocs("invoices", false);
   const contracts = await qDocs("contracts", false);
+  const dossierFiles = ev ? await DB.prepare(`SELECT id, name, size FROM event_files WHERE event_id=? AND visible=1 ORDER BY id DESC`).bind(ev.id).all().then(r => r.results) : [];
   const steps = ev ? (await DB.prepare(`SELECT k, done FROM steps WHERE event_id=?`).bind(ev.id).all()).results : [];
   const myAvis = ev ? await DB.prepare(`SELECT * FROM reviews WHERE event_id=? AND user_id=?`).bind(ev.id, u.id).first() : null;
   const tl = STEP_DEFS.map(([k, label]) => {
@@ -427,6 +430,10 @@ async function espacePage(s) {
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
     <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
   </div>
+  ${dossierFiles.length ? `<div class="card"><h3>Documents de votre dossier</h3>
+    <ul style="margin:.3rem 0 0;padding-left:1.2rem">${dossierFiles.map(x => `<li style="margin:.35rem 0"><a href="/docu/${x.id}" target="_blank" rel="noopener">${esc(x.name)}</a> <span class="muted">(${fmtSize(x.size)})</span></li>`).join("")}</ul>
+    <p class="muted" style="margin:.6rem 0 0">Votre photographe a déposé ces documents pour vous.</p>
+  </div>` : ""}
   <div class="card"><h3>Votre compte</h3>
     <p class="muted" style="margin-top:0">Vous êtes deux ? Renseignez le deuxième e-mail et les téléphones : vos documents vous parviennent dès que l'un des deux est reconnu. Connectez-vous avec l'un ou l'autre e-mail.</p>
     <form method="post" action="/espace/coordonnees">
@@ -1184,6 +1191,7 @@ async function adminEvent(id, q) {
   const conEv = (await DB.prepare(`SELECT * FROM contracts WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
   const stepsEv = (await DB.prepare(`SELECT k,done FROM steps WHERE event_id=?`).bind(id).all()).results;
   const avisEv = (await DB.prepare(`SELECT r.*, u.email FROM reviews r LEFT JOIN users u ON u.id=r.user_id WHERE r.event_id=? ORDER BY r.id DESC`).bind(id).all()).results;
+  const filesEv = (await DB.prepare(`SELECT * FROM event_files WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
 
   const code = e.guest_code || rnd(6).toUpperCase();
   const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
@@ -1208,6 +1216,7 @@ async function adminEvent(id, q) {
     <button data-t="reglages">Réglages</button>
     <button data-t="publication">Publication</button>
     <button data-t="clients">Clients &amp; sélections</button>
+    <button data-t="documents">Documents</button>
   </div>
   <div class="tabpanel" data-panel="reglages">
   <div class="card">
@@ -1404,6 +1413,34 @@ async function adminEvent(id, q) {
     ${avisEv.length ? `<table><thead><tr><th>Note</th><th>Avis</th><th>Par</th><th>Le</th></tr></thead><tbody>${avisEv.map(r => `<tr><td><b>${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</b></td><td>${esc(r.text || "")}</td><td>${esc(r.email || "—")}</td><td class="muted">${esc((r.created || "").slice(0, 10))}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Aucun avis pour l'instant. Le client voit le bouton « Déposer mon avis » dès que la galerie est publiée.</p>`}
   </div>
   </div>
+
+  <div class="tabpanel" data-panel="documents" hidden>
+  ${q && q.get("err") === "taille" ? `<div class="card" style="border-left:4px solid #b3402e">Fichier trop volumineux — 25 Mo maximum. Compressez le PDF (export « taille réduite ») ou envoyez-le en plusieurs fichiers.</div>` : ""}
+  ${q && q.get("err") === "vide" ? `<div class="card" style="border-left:4px solid #b3402e">Aucun fichier reçu — choisissez le fichier dans la case puis relancez l'envoi.</div>` : ""}
+  <div class="card">
+    <h3>Ajouter un document au dossier</h3>
+    <p class="muted" style="margin-top:0">Depuis votre ordinateur ou votre téléphone : PDF, image, Word, zip… Cochez « visible » pour que le document apparaisse aussi dans l'espace du client.</p>
+    <form method="post" action="/admin/event/${id}/files" enctype="multipart/form-data">
+      <div class="row">
+        <div><label>Fichier *</label><input type="file" name="fichier" required></div>
+        <div><label>Titre affiché (facultatif)</label><input name="label" placeholder="Ex : Plan du château.pdf"></div>
+        <div style="flex:0 0 auto;min-width:150px"><label>&nbsp;</label><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="checkbox" name="visible" value="1" checked style="width:auto"> Visible du client</label></div>
+      </div>
+      <p style="margin-top:.9rem"><button class="btn">Ajouter au dossier</button> <span class="muted">25 Mo maximum par fichier.</span></p>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Documents du dossier (${filesEv.length})</h3>
+    ${filesEv.length ? `<table><thead><tr><th>Document</th><th>Taille</th><th>Ajouté le</th><th>Client</th><th></th></tr></thead><tbody>
+      ${filesEv.map(x => `<tr>
+        <td><a href="/docu/${x.id}" target="_blank" rel="noopener">${esc(x.name)}</a></td>
+        <td class="muted">${fmtSize(x.size)}</td>
+        <td class="muted">${esc((x.created || "").slice(0, 10))}</td>
+        <td>${x.visible ? `<form method="post" action="/admin/file/${x.id}/visible" style="display:inline"><button class="btn small ghost" title="Cliquer pour cacher">Visible</button></form>` : `<form method="post" action="/admin/file/${x.id}/visible" style="display:inline"><button class="btn small ghost" title="Cliquer pour rendre visible">Caché</button></form>`}</td>
+        <td style="text-align:right"><form method="post" action="/admin/file/${x.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce document du dossier ?')"><button class="btn small danger">Supprimer</button></form></td>
+      </tr>`).join("")}</tbody></table>` : `<p class="muted">Aucun document pour l'instant — ajoutez un contrat signé scanné, un plan de salle, un dossier de repérage…</p>`}
+  </div>
+  </div>
 </div>
 <script>
 (function () {
@@ -1415,6 +1452,7 @@ async function adminEvent(id, q) {
   }
   var saved = 'photos';
   try { saved = localStorage.getItem('tab-${id}') || 'photos'; } catch (e) { }
+  var qp = new URLSearchParams(location.search).get('tab'); if (qp) saved = qp;
   if (!document.querySelector('[data-panel="' + saved + '"]')) saved = 'photos';
   for (var i = 0; i < tabs.length; i++) (function (b) { b.onclick = function () { show(b.dataset.t); }; })(tabs[i]);
   show(saved);
@@ -1592,6 +1630,29 @@ export default {
         if (m[1] === "q") { const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(id).first(); if (!x) return redirect("/admin/devis"); if (!mine(x)) return redirect("/espace"); const con = s.role === "admin" ? await DB.prepare(`SELECT id FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(id).first() : null; return html(docQuotePage(x, s.role === "admin", con ? con.id : 0)); }
         if (m[1] === "f") { const v = await DB.prepare(`SELECT * FROM invoices WHERE id=?`).bind(id).first(); if (!v) return redirect("/admin/factures"); if (!mine(v)) return redirect("/espace"); return html(docInvoicePage(v, s.role === "admin")); }
         const c = await DB.prepare(`SELECT * FROM contracts WHERE id=?`).bind(id).first(); if (!c) return redirect("/admin/devis"); if (!mine(c)) return redirect("/espace"); return html(docContractPage(c, false, s.role === "admin"));
+      }
+      m = path.match(/^\/docu\/(\d+)$/);
+      if (m) {
+        if (!s) return redirect("/");
+        const x = await DB.prepare(`SELECT * FROM event_files WHERE id=?`).bind(+m[1]).first();
+        if (!x) return html(layout("Document", `<div class="wrap" style="padding:3rem"><div class="card center">Ce document n'existe plus.</div></div>`), 404);
+        if (s.role === "admin") { /* ok */ }
+        else if (s.role === "client" && s.event && x.event_id === s.event.id && x.visible) { /* ok */ }
+        else return redirect(s.role === "client" ? "/espace" : "/");
+        const obj = await BUCKET.get(x.key);
+        if (!obj) return html(layout("Document", `<div class="wrap" style="padding:3rem"><div class="card center">Ce document n'est plus disponible — demandez-le à votre photographe.</div></div>`), 404);
+        const ctype = (obj.httpMetadata && obj.httpMetadata.contentType) || x.ctype || "application/octet-stream";
+        // les fichiers susceptibles d'exécuter du script (HTML, SVG, XHTML, XML) sont forcés en téléchargement,
+        // jamais affichés dans notre domaine ; tout le reste (PDF, images, zips, bureautique) s'ouvre normalement.
+        const risky = /text\/html|application\/(xhtml|xml|svg)\+xml|text\/xml/i.test(ctype);
+        return new Response(obj.body, {
+          headers: {
+            "Content-Type": ctype,
+            "Content-Disposition": `${risky ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(x.name)}`,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+          },
+        });
       }
       m = path.match(/^\/signq\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
@@ -1870,7 +1931,7 @@ export default {
           const f = await formFields();
           const salt = rnd(16);
           try {
-            await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,?,?,'client')`)
+            await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name) VALUES (?,?,?,'client',?,?)`)
               .bind(String(f.email).toLowerCase().trim(), salt, await pbkdf2(f.pass, salt), +f.event_id, f.name || null).run();
           } catch { return html(loginPage("Cet e-mail a déjà un compte (connectez-vous plutôt à partir de /admin pour le gérer)."), 400); }
           return redirect(`/admin/event/${f.event_id}`);
@@ -2019,6 +2080,37 @@ export default {
           await DB.prepare(`UPDATE users SET email2=?, phone=?, phone2=? WHERE id=? AND role='client'`)
             .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, +m[1]).run();
           return redirect("/admin/users");
+        }
+
+        /* ---- Documents du dossier (PDF, images, tout fichier) ---- */
+        m = path.match(/^\/admin\/event\/(\d+)\/files$/);
+        if (m && isPost) {
+          const fd = await req.formData();
+          const file = fd.get("fichier");
+          const isFile = file && typeof file === "object" && typeof file.arrayBuffer === "function";
+          if (!isFile || !file.size) return redirect(`/admin/event/${m[1]}?tab=documents&err=vide`);
+          if (file.size > 25 * 1024 * 1024) return redirect(`/admin/event/${m[1]}?tab=documents&err=taille`);
+          const raw = await file.arrayBuffer();
+          const original = String(file.name || "document").replace(/[/\\\r\n\t]/g, " ").trim().slice(0, 100) || "document";
+          const shown = String(fd.get("label") || original).trim().slice(0, 120) || original;
+          const safeKey = original.replace(/[^A-Za-z0-9._ -]/g, "").replace(/\s+/g, "-").slice(0, 60) || "document";
+          const key = `dossiers/evenement-${+m[1]}/pieces/${rnd(6)}-${safeKey}`;
+          await BUCKET.put(key, raw, { httpMetadata: { contentType: file.type || "application/octet-stream", contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(original)}` } });
+          await DB.prepare(`INSERT INTO event_files (event_id, name, key, size, ctype, visible) VALUES (?,?,?,?,?,?)`)
+            .bind(+m[1], shown, key, file.size, file.type || "application/octet-stream", fd.get("visible") ? 1 : 0).run();
+          return redirect(`/admin/event/${m[1]}?tab=documents`);
+        }
+        m = path.match(/^\/admin\/file\/(\d+)\/visible$/);
+        if (m && isPost) {
+          await DB.prepare(`UPDATE event_files SET visible = 1 - visible WHERE id=?`).bind(+m[1]).run();
+          const w = await DB.prepare(`SELECT event_id FROM event_files WHERE id=?`).bind(+m[1]).first();
+          return redirect(`/admin/event/${w ? w.event_id : ""}?tab=documents`);
+        }
+        m = path.match(/^\/admin\/file\/(\d+)\/delete$/);
+        if (m && isPost) {
+          const w = await DB.prepare(`SELECT * FROM event_files WHERE id=?`).bind(+m[1]).first();
+          if (w) { try { await BUCKET.delete(w.key); } catch { } await DB.prepare(`DELETE FROM event_files WHERE id=?`).bind(w.id).run(); return redirect(`/admin/event/${w.event_id}?tab=documents`); }
+          return redirect("/admin");
         }
 
         /* ---- Étapes d'avancement ---- */
