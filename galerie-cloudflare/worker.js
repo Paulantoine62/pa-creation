@@ -306,6 +306,10 @@ h1,h2,h3{letter-spacing:.01em}
 .pcell.sel{border-color:var(--acc);box-shadow:0 0 0 2px #f6ecd8}
 .pcell img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
 .pch{position:absolute;top:6px;left:6px;z-index:2;background:rgba(255,255,255,.88);border-radius:6px;padding:2px 5px;line-height:1;margin:0}
+.covform{position:absolute;top:5px;right:5px;z-index:3;margin:0;line-height:0}
+.covflag{padding:.2rem .5rem;font-size:.62rem;font-weight:800;letter-spacing:.1em;border-radius:5px;border:1px solid rgba(0,0,0,.2);background:rgba(255,255,255,.9);color:#6b5836;cursor:pointer;line-height:1}
+.covflag.on{background:#f2c94c;border-color:#c9971c;color:#3f2f00}
+.covflag:hover{outline:2px solid var(--acc)}
 .marquee{position:fixed;border:1.5px dashed var(--acc);background:rgba(201,162,75,.14);z-index:90;pointer-events:none}
 .chip-cat{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:.35rem .85rem;font-size:.78rem;font-weight:700;cursor:pointer}
 .chip-cat:hover{border-color:var(--acc)}
@@ -1392,7 +1396,7 @@ async function adminEvent(id, q) {
   const invUser = q && q.get("invite") ? await DB.prepare(`SELECT email, invite_token FROM users WHERE id=? AND invited=1 AND invite_token IS NOT NULL`).bind(+q.get("invite")).first() : null;
 
   const code = e.guest_code || rnd(6).toUpperCase();
-  const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
+  const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<form method="post" action="/admin/event/${id}/cover" class="covform"><button name="photoId" value="${p.id}" class="covflag${e.cover_photo_id === p.id ? " on" : ""}" title="${e.cover_photo_id === p.id ? "Photo de couverture actuelle — cliquer pour l'enlever" : "Choisir cette photo comme couverture"}">UNE</button></form>` : ""}${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
   const catList = PHOTO_CATS.slice();
   photos.forEach(p => { const c = p.categorie; if (c && catList.indexOf(c) === -1) catList.push(c); });
   catList.push("");
@@ -1507,10 +1511,11 @@ async function adminEvent(id, q) {
         }
       }
       function toggle(id) { sel[id] ? delete sel[id] : sel[id] = 1; refresh(); }
-      grid.addEventListener('click', function (e) { var c = e.target.closest('.pcell'); if (c) toggle(c.dataset.id); });
+      grid.addEventListener('click', function (e) { if (e.target.closest('.covform')) return; var c = e.target.closest('.pcell'); if (c) toggle(c.dataset.id); });
       var ms = null;
       grid.addEventListener('mousedown', function (e) {
         if (e.button !== 0) return;
+        if (e.target.closest('.covform')) return; /* le flag couverture doit rester cliquable */
         var c = e.target.closest('.pcell');
         if (c && sel[c.dataset.id]) return; /* laisser partir le drag natif des sélectionnées */
         e.preventDefault();
@@ -1537,7 +1542,8 @@ async function adminEvent(id, q) {
             var c = grid.querySelector('[data-id="' + ids[i] + '"]');
             if (c) { c.dataset.cat = cat || ''; }
           }
-          toast(r.n + ' photo(s) classée(s) « ' + (cat || 'sans catégorie') + ' »');
+          toast(r.n + ' photo(s) classée(s) « ' + (cat || 'sans catégorie') + ' » — enregistré pour de bon');
+          setTimeout(function () { location.reload(); }, 800); /* la page se recharge : les photos apparaissent sous leur catégorie, et y restent pour toujours */
         }).catch(function (e) { toast(e.message); });
       }
       var chips = document.querySelectorAll('.chip-cat');
@@ -1558,15 +1564,19 @@ async function adminEvent(id, q) {
     </script>
     <form id="upform" enctype="multipart/form-data">
       <div class="row">
-        <div><label>Type d'envoi</label>
+        <div><label>1 — Que veux-tu envoyer ?</label>
           <select name="kind" id="upkind">
-            <option value="preview">Aperçus (fichiers légers, affichés dans la galerie — WebP/JPEG ≈ 200-400 Ko conseillés)</option>
-            <option value="original">Originaux (téléchargeables — fichiers complets)</option>
+            <option value="preview">Des APERÇUS — fichiers légers affichés dans la galerie (WebP/JPEG ≈ 200-400 Ko conseillés)</option>
+            <option value="original">Des ORIGINAUX — fichiers complets téléchargeables par les clients</option>
           </select></div>
-        <div><label>Fichiers (sélection multiple)</label><input id="upfiles" type="file" name="files" multiple accept="image/*"></div>
+        <div><label>2 — Sélectionne les photos (PC ou téléphone)</label>
+          <input id="upfiles" type="file" name="files" multiple accept="image/*" style="display:none">
+          <p style="margin:0"><label for="upfiles" class="btn ghost" id="uppick" style="cursor:pointer;display:inline-block">Choisir des photos sur cet appareil</label></p>
+          <p class="muted" id="upcount" style="margin:.5rem 0 0">Aucune photo sélectionnée pour l'instant.</p>
+        </div>
       </div>
-      <p class="muted">Aperçus et originaux sont appariés automatiquement par nom de fichier (même nom, extension au choix).</p>
-      <p><button type="button" class="btn" id="upbtn">Publier</button> <span id="upmsg" class="muted"></span></p>
+      <p class="muted">Aperçus et originaux se reconnaissent automatiquement entre eux par leur nom de fichier (même nom, extension au choix).</p>
+      <p><button type="button" class="btn" id="upbtn">3 — Publier dans la galerie</button> <span id="upmsg" class="muted"></span></p>
       <div class="bar" id="upbar"><i></i></div>
     </form>
   </div>
@@ -1661,17 +1671,31 @@ async function adminEvent(id, q) {
 })();
 </script>
 <script>
-document.getElementById('upbtn').onclick=async()=>{
-  const files=document.getElementById('upfiles').files;
-  if(!files.length){toast('Choisissez des fichiers');return}
-  const fd=new FormData();fd.append('kind',document.getElementById('upkind').value);
-  for(const f of files)fd.append('files',f);
-  const xhr=new XMLHttpRequest();
-  document.getElementById('upbar').style.display='block';
-  xhr.upload.onprogress=e=>{if(e.lengthComputable)document.querySelector('#upbar i').style.width=(100*e.loaded/e.total)+'%'};
-  xhr.onload=()=>{document.getElementById('upmsg').textContent=xhr.status===200?xhr.responseText:'Erreur '+xhr.status;document.getElementById('upfiles').value=''};
-  xhr.open('POST','/admin/upload/${id}');xhr.send(fd);
-};
+(function(){
+  const inp=document.getElementById('upfiles'),cnt=document.getElementById('upcount');
+  inp.addEventListener('change',function(){
+    const n=inp.files.length;
+    let mo=0;for(let i=0;i<n;i++)mo+=inp.files[i].size;
+    cnt.textContent=n?(n+(n>1?' photos prêtes à envoyer':' photo prête à envoyer')+' — '+(mo>1048576?(mo/1048576).toFixed(1)+' Mo':Math.max(1,Math.round(mo/1024))+' Ko')+' au total. Clique sur « Publier dans la galerie ».'):'Aucune photo sélectionnée pour l\'instant.';
+    document.getElementById('upmsg').textContent='';
+  });
+  document.getElementById('upbtn').onclick=async()=>{
+    const files=inp.files;
+    if(!files.length){toast('Aucune photo sélectionnée — utilise d\\'abord le bouton « Choisir des photos sur cet appareil »');document.getElementById('uppick').scrollIntoView({behavior:'smooth',block:'center'});return}
+    const fd=new FormData();fd.append('kind',document.getElementById('upkind').value);
+    for(const f of files)fd.append('files',f);
+    const xhr=new XMLHttpRequest();
+    document.getElementById('upmsg').textContent='Envoi en cours… ne quitte pas la page';
+    document.getElementById('upbar').style.display='block';
+    xhr.upload.onprogress=e=>{if(e.lengthComputable)document.querySelector('#upbar i').style.width=(100*e.loaded/e.total)+'%'};
+    xhr.onload=()=>{
+      if(xhr.status===200){document.getElementById('upmsg').textContent=xhr.responseText+' — rechargement de la galerie…';setTimeout(()=>location.reload(),1300);}
+      else{document.getElementById('upmsg').textContent='Envoi échoué ('+xhr.status+') — réessaie ou préviens le support.'}
+      inp.value='';
+    };
+    xhr.open('POST','/admin/upload/${id}');xhr.send(fd);
+  };
+})();
 </script>`, { nav: ADMIN_NAV, logout: true });
 }
 
@@ -2104,7 +2128,10 @@ export default {
         m = path.match(/^\/admin\/event\/(\d+)\/cover$/);
         if (m && isPost) {
           const f = await formFields();
-          await DB.prepare(`UPDATE events SET cover_photo_id=? WHERE id=?`).bind(+f.photoId || null, +m[1]).run();
+          const cur = await DB.prepare(`SELECT cover_photo_id FROM events WHERE id=?`).bind(+m[1]).first();
+          const pid = +f.photoId || null;
+          // re-cliquer sur la couverture en cours l'enleve ; en choisir une autre deplace le flag jaune
+          await DB.prepare(`UPDATE events SET cover_photo_id=? WHERE id=?`).bind(cur && cur.cover_photo_id === pid ? null : pid, +m[1]).run();
           return redirect(`/admin/event/${m[1]}`);
         }
         m = path.match(/^\/admin\/event\/(\d+)\/publish$/);
