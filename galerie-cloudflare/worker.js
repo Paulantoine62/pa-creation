@@ -107,6 +107,17 @@ const CATALOG = [
 const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat signé"], ["acompte", "Acompte reçu"], ["jourj", "Journée du mariage"], ["galerie", "Galerie livrée"], ["avis", "Votre avis"]];
 const WHATS = "33672515268";
 const CONTACT_MAIL = "contact@" + "pa" + "creation" + ".fr";
+const GOGLE_REVIEW = "https://urls.fr/NZ9LFl";
+function tutoSteps() {
+  return `<ol>
+    <li><b>Avant le grand jour</b> — le décompte « J-… » s'affiche tout en haut de votre espace ; le jour passé, place à vos félicitations et à la promesse de vos photos.</li>
+    <li><b>Mes documents</b> — dans le menu en haut : devis, contrat, factures. Vous pouvez signer en ligne, les copies signées restent rangées ici.</li>
+    <li><b>La galerie</b> — dès que Paul publie vos photos, elles apparaissent dans l'onglet « Ma galerie », classées par moments de la journée.</li>
+    <li><b>Vos photos préférées</b> — touchez le petit cœur sur une photo. Elles se retrouvent dans l'onglet « Mes favoris », et vous les enregistrez en ZIP : vos favoris, une catégorie, ou tout l'album.</li>
+    <li><b>Votre avis</b> — une fois la galerie en ligne, un lien vous guide pour laisser un avis sur Google ; il aide énormément Paul.</li>
+    <li><b>Vos invités</b> — votre espace affiche un lien et un code à envoyer à votre famille : elle verra la galerie sans créer de compte.</li>
+  </ol>`;
+}
 /* e-mail pré-rempli envoyant au client le lien où il crée son profil */
 function inviteMailLink(link) {
   const body = "Bonjour,\n\nVotre photographe P.A. Création a préparé votre dossier photo.\n\nPour y accéder (devis, contrat, galerie, documents), ouvrez ce lien et choisissez vous-même votre mot de passe :\n\n" + link + "\n\nCe lien ne fonctionne qu'une fois — gardez-le précieusement. En cas de problème, répondez simplement à cet e-mail.\n\nÀ très bientôt,\nPaul — P.A. Création\nPhotographe mariage & drone · Saint-Omer (62)";
@@ -359,6 +370,8 @@ h1,h2,h3{letter-spacing:.01em}
 .favbtn:active{transform:scale(1.15)}
 .secat .dlcat{margin-left:auto;font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:none;color:var(--acc2);border:1.5px solid var(--line);border-radius:999px;padding:.25rem .7rem;text-decoration:none;background:#fff}
 .secat .dlcat:hover{border-color:var(--acc)}
+.dlbar{position:sticky;top:54px;z-index:22;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.9rem 0 .3rem;padding:.55rem .5rem;background:rgba(250,246,240,.96);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
+@media (max-width:640px){.dlbar{top:50px;padding:.45rem .4rem;gap:.4rem}.dlbar .btn.small{padding:.4rem .6rem;font-size:.74rem}}
 .tl{display:flex;margin-top:1rem}
 .tl .tstep{flex:1;text-align:center;position:relative;font-size:.76rem;font-weight:600;color:var(--muted)}
 .tl .tstep::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
@@ -379,10 +392,12 @@ h1,h2,h3{letter-spacing:.01em}
 .itemrow input,.itemrow select{padding:.35rem .5rem;font-size:.85rem}
 .qtab{width:100%}
 .doclink{white-space:nowrap}
-#pop{position:fixed;inset:0;background:rgba(35,28,22,.58);z-index:70;display:flex;align-items:center;justify-content:center;padding:1rem}
-#pop .box{background:#fff;max-width:440px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35)}
-#pop h2{font-size:1.35rem;margin:0 0 .5rem}
+#pop,#popav,#tutopop{position:fixed;inset:0;background:rgba(35,28,22,.58);z-index:70;display:flex;align-items:center;justify-content:center;padding:1rem}
+#pop .box,#popav .box,#tutopop .box{background:#fff;max-width:460px;width:100%;border-radius:14px;padding:1.7rem 1.5rem;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.35);max-height:88vh;overflow-y:auto}
+#pop h2,#popav h2,#tutopop h2{font-size:1.35rem;margin:0 0 .5rem}
 #pop .obj{display:inline-block;background:#fbf4e4;border:1px solid var(--acc);color:#7a5a1e;border-radius:999px;padding:.4rem 1rem;font-weight:700;margin:.4rem .15rem}
+#tutopop ol,#tutopop ul{margin:.6rem 0 1rem;padding-left:1.3rem;text-align:left;font-size:.92rem;line-height:1.55}
+#tutopop li{margin:.5rem 0}
 .cover-hero{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:1.2rem;box-shadow:var(--sh)}
 .cover-hero img{width:100%;max-height:340px;object-fit:cover;display:block}
 .cover-hero .legende{position:absolute;left:0;right:0;bottom:0;padding:2.2rem 1.3rem .9rem;background:linear-gradient(transparent,rgba(20,16,12,.82));color:#fff;font-family:Georgia,serif;font-size:1.55rem;letter-spacing:.02em}
@@ -553,7 +568,7 @@ async function espacePage(s) {
   ${ev ? `<p class="muted" style="margin-top:-.3rem">Dossier <b>${esc(ev.couple)}</b>${ev.wedding_date ? ` · mariage du ${esc(ev.wedding_date)}` : ""}</p>` : `<div class="card" style="border-left:4px solid var(--acc)">Votre compte est créé ✓ Votre photographe va le relier à votre dossier — vous recevrez une notification dès que votre galerie et vos documents y apparaîtront.</div>`}
   ${ev && cd && cd.past && !ev.published ? `<div class="card" style="border-left:4px solid var(--acc)"><h3>Vos photos arrivent !</h3>
     <p class="muted" style="margin-bottom:.6rem">Votre mariage du ${esc(String(ev.wedding_date).slice(8, 10) + "/" + String(ev.wedding_date).slice(5, 7) + "/" + String(ev.wedding_date).slice(0, 4))} est passé — Paul trie, sélectionne et retouche déjà vos plus belles images. La galerie s'ouvrira ici même dès la livraison, vous recevrez un e-mail.</p>
-    <p style="margin:0">En attendant, si la prestation vous a plu, un petit mot l'aide beaucoup : <a href="https://g.page/r/CY7X2jMEBlMHEAE/review" target="_blank" rel="noopener">laisser un avis Google ↗</a>${myAvis ? "" : ` ou <a href="#avis">écrire un mot pour Paul juste en dessous</a>`}.</p>
+    <p style="margin:0" class="muted">L'avis Google ne vous sera demandé qu'une fois la galerie ouverte — chaque chose en son temps, les photos d'abord.</p>
   </div>` : ""}
   ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div>
     ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape en cours chez votre photographe. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
@@ -572,8 +587,7 @@ async function espacePage(s) {
     </div>
     <div class="card center">
       <h3>Laisser un avis</h3>
-      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && (ev.published || (cd && cd.past)) ? `<p class="muted">Quelques mots sur la prestation suffiraient à beaucoup !</p><a class="btn" style="width:100%" href="#avis">Déposer mon avis</a>` : `<p class="muted">Proposé dès la livraison de votre galerie.</p>`}
-      ${ev && (ev.published || (cd && cd.past)) ? `<a class="btn small ghost" style="width:100%;margin-top:.5rem" target="_blank" rel="noopener" href="https://g.page/r/CY7X2jMEBlMHEAE/review">Laisser un avis Google ↗</a>` : ""}
+      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && ev.published ? `<p class="muted">Votre galerie est en ligne — quelques mots sur Google aideraient beaucoup Paul !</p><a class="btn" style="width:100%" target="_blank" rel="noopener" href="https://urls.fr/NZ9LFl">Laisser un avis Google ↗</a>` : `<p class="muted">Proposé dès la publication de votre galerie.</p>`}
     </div>
   </div>
   <div class="card" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
@@ -581,6 +595,17 @@ async function espacePage(s) {
     <div style="flex:1;min-width:200px"><b style="font-size:1.05rem">Paul — votre photographe</b><br><span class="muted">Une question sur votre dossier ? Je réponds en direct.</span></div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn small ghost" href="${waLink("Bonjour, j'ai une question sur mon dossier.")}" target="_blank" rel="noopener">WhatsApp</a> <a class="btn small ghost" href="${mailLink("Bonjour, j'ai une question sur mon dossier.")}">E-mail</a></div>
   </div>
+  ${ev && ev.guest_code ? `<div class="card"><h3>Partager votre galerie avec vos invités</h3>
+    <p class="muted" style="margin-top:0">Une fois votre galerie publiée, envoyez ce lien et ce code à votre famille : elle verra vos photos sans créer de compte.</p>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
+      <input id="glink" readonly value="${esc((ORIGIN || "") + "/")}" style="flex:1;min-width:200px;padding:.55rem .7rem;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff">
+      <span class="badge" style="font-size:.95rem;white-space:nowrap">Code : <b style="letter-spacing:.12em">${esc(ev.guest_code)}</b></span>
+    </div>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+      <button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('glink').value+' — code : ${esc(ev.guest_code)}').then(function(){toast('Lien et code copiés — collez où vous voulez !')})">Copier le lien + le code</button>
+      <a class="btn small" target="_blank" rel="noopener" href="${waLink("Voici l'accès à notre galerie photo : " + (ORIGIN || "") + "/ — code : " + ev.guest_code)}">Envoyer par WhatsApp</a>
+    </div>
+  </div>` : ""}
   <div class="card" id="docs"><h3>Mes documents</h3>
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
     <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
@@ -604,7 +629,7 @@ async function espacePage(s) {
       <p style="margin-top:.8rem"><button class="btn small">Enregistrer</button></p>
     </form>
   </div>
-  ${ev && (ev.published || (cd && cd.past)) && !myAvis ? `
+  ${ev && ev.published && !myAvis ? `
   <div class="card" id="avis"><h3>Votre avis</h3>
     <form method="post" action="/espace/avis">
       <div class="row"><div style="max-width:180px"><label>Votre note</label><select name="stars"><option>5 — Parfait</option><option>4</option><option>3</option><option>2</option><option>1</option></select></div></div>
@@ -612,7 +637,20 @@ async function espacePage(s) {
       <p style="margin-top:.8rem"><button class="btn">Publier mon avis</button> <span class="muted">Visible par votre photographe ; il pourra, avec votre accord, le montrer à de futurs mariés.</span></p>
     </form>
   </div>` : ""}
-</div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="#docs">Mes documents</a><a class="subcat" href="#devis">Devis</a><a class="subcat" href="#contrat">Contrat</a><a class="subcat" href="#facture">Facture</a><a class="subcat" href="#pieces">Documents du dossier</a>`, logout: true, who: esc(u.name || u.email), avatar: `<span class="avatar" title="${esc(u.name || u.email)}">${esc(initialsOf(u))}</span>` });
+  <div id="tutopop" style="display:none"><div class="box">
+    <h2>Bienvenue dans votre espace</h2>
+    <p class="muted" style="margin-top:0">Deux minutes de lecture et vous saurez tout.</p>
+    ${tutoSteps()}
+    <p style="margin:0;display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap"><button class="btn" id="tutook">C'est compris !</button><a class="btn ghost" href="/tutoriel">Revoir plus tard : onglet « Tutoriel »</a></p>
+  </div></div>
+  <script>(function(){var p=document.getElementById('tutopop');if(!p)return;var k='tuto-${u.id}';var vu=false;try{vu=localStorage.getItem(k)==='1'}catch(e){}
+    if(vu){p.remove();return}
+    p.style.display='flex';
+    function bye(){p.remove();try{localStorage.setItem(k,'1')}catch(e){}}
+    document.getElementById('tutook').onclick=bye;
+    p.addEventListener('click',function(e){if(e.target===p)bye()});
+  })();</script>
+</div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="#docs">Mes documents</a><a class="subcat" href="#devis">Devis</a><a class="subcat" href="#contrat">Contrat</a><a class="subcat" href="#facture">Facture</a><a class="subcat" href="#pieces">Documents du dossier</a> <a class="btn ghost small" href="/tutoriel">Tutoriel</a>`, logout: true, who: esc(u.name || u.email), avatar: `<span class="avatar" title="${esc(u.name || u.email)}">${esc(initialsOf(u))}</span>` });
 }
 function pillStatus(st) {
   const map = { brouillon: "draft", envoyé: "pub", signé: "pub", "signé ✓": "pub", payée: "pub", acompte: "pub", accepté: "pub", "à signer": "draft", envoyée: "pub", contrat: "pub" };
@@ -859,6 +897,7 @@ async function galleryPage(s, mode) {
     const fr = await DB.prepare(`SELECT photo_id FROM favorites WHERE user_id=? AND event_id=?`).bind(s.user.id, ev.id).all();
     for (const r of fr.results) favSet.add(r.photo_id);
   }
+  const galAvis = mode === "client" ? await DB.prepare(`SELECT id FROM reviews WHERE event_id=? AND user_id=?`).bind(ev.id, s.user.id).first() : null;
   const canDL = mode === "guest" ? !!ev.guest_download : !!ev.client_download;
   const quotasOn = mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0);
   const cover = ev.cover_photo_id ? photos.find(p => p.id === ev.cover_photo_id && p.preview_key) : null;
@@ -871,7 +910,7 @@ async function galleryPage(s, mode) {
     <p class="muted">Paul trie et retouche encore les plus belles images de votre journée.<br>Vous recevrez le lien définitif dès la publication — c'est pour très bientôt&nbsp;!</p>
     <p style="margin-top:1.2rem">${mode === "guest" ? '<a class="btn ghost" href="/">Retour</a>' : '<form method="post" action="/logout" style="display:inline"><button class="btn ghost">Se déconnecter</button></form>'}</p>
   </div>
-</div>`, mode === "client" ? { nav: `<a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: ev.couple, avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : { who: ev.couple, logout: mode === "client" });
+</div>`, mode === "client" ? { nav: `<a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a> <a class="btn ghost small" href="/tutoriel">Tutoriel</a>`, logout: true, who: ev.couple, avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : { who: ev.couple, logout: mode === "client" });
   }
 
   const cellOf = p => {
@@ -904,16 +943,11 @@ async function galleryPage(s, mode) {
     sectionsHtml = `<div class="grid">${photos.map(cellOf).join("")}</div>`;
   }
 
-  const dlBtns = canDL && mode !== "admin-preview" ? `
-      <a class="btn small ghost" href="/zip?which=all">Tout l'album (ZIP)</a>
-      ${mode === "client" ? `<a class="btn small ghost" href="/zip?which=fav">Mes favoris (ZIP)</a>` : ""}
-      ${quotasOn && mode === "client" ? `<a class="btn small" href="/zip?which=selection">Ma sélection album/tirages</a>` : ""}` : "";
   const quotaBar = photos.length && (mode === "client" || (canDL && mode === "guest")) ? `
     <div class="counters">
       ${ev.quota_album ? `<span class="badge" id="c-album">Album : ${selAlbum.size} / ${ev.quota_album}</span>` : ""}
       ${ev.quota_tirages ? `<span class="badge blue" id="c-tirages">Tirages : ${selTir.size} / ${ev.quota_tirages}</span>` : ""}
       ${mode === "client" ? `<span class="badge" id="c-fav">Favoris : ${favSet.size}</span>` : ""}
-      ${dlBtns}
     </div>` : "";
 
   return layout(ev.couple, `
@@ -934,12 +968,23 @@ async function galleryPage(s, mode) {
     <p style="margin:1rem 0 0"><button class="btn" id="popok">C'est parti&nbsp;!</button></p>
   </div></div>
   <script>(function(){var p=document.getElementById('pop');if(!p)return;try{if(localStorage.getItem('pop-${ev.id}')==='1')p.remove()}catch(e){}var b=document.getElementById('popok');if(b)b.onclick=function(){p.remove();try{localStorage.setItem('pop-${ev.id}','1')}catch(e){}}})();</script>` : ""}
-  ${mode === "client" && photos.length ? `<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.9rem 0 .3rem" id="favbar">
+  ${mode === "client" && photos.length ? `<div class="dlbar" id="favbar">
     <button class="f-cat on" data-v="all">Toutes les photos</button>
     <button class="f-cat" data-v="fav" id="favtab">Mes favoris (<span id="favcount">${favSet.size}</span>)</button>
+    ${canDL ? `<span style="display:flex;gap:.5rem;flex-wrap:wrap;margin-left:auto;align-items:center">
+      <a class="btn small" href="/zip?which=all">Télécharger toute la galerie</a>
+      <a class="btn small ghost" href="/zip?which=fav">Télécharger mes favoris</a>
+      ${quotasOn ? `<a class="btn small ghost" href="/zip?which=selection">Télécharger ma sélection</a>` : ""}
+    </span>` : ""}
   </div>
   <p class="muted" id="favempty" style="display:none">Aucun favori pour l'instant — touche le petit cœur en haut à gauche d'une photo pour le retrouver ici.</p>` : ""}
+  ${mode === "guest" && photos.length && canDL ? `<div class="dlbar"><a class="btn small" href="/zip?which=all">Télécharger toute la galerie</a></div>` : ""}
   ${photos.length ? `<div id="grid">${sectionsHtml}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
+  ${mode === "client" && ev.published && !galAvis ? `<div id="popav" style="display:none"><div class="box">
+    <h2>Votre galerie est en ligne !</h2>
+    <p>Merci pour votre confiance. Si cette aventure vous a plu, un petit mot sur Google aide énormément Paul à faire connaître son travail — deux minutes chrono.</p>
+    <p style="margin:1rem 0 0;display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap"><a class="btn" target="_blank" rel="noopener" href="${GOGLE_REVIEW}">Laisser un avis Google ↗</a><button class="btn ghost" id="avok">Plus tard</button></p>
+  </div></div>` : ""}
   <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
   <script>
   (function(){
@@ -1011,7 +1056,21 @@ async function fav(id,btn){
   }
   chips.forEach(function(c){c.onclick=function(){apply(c.dataset.v)}});
 })();
-</script>` : ""}`, mode === "client" ? { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: esc((s.user && s.user.name) || ""), avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : mode === "guest" ? { logout: true } : {});
+(function(){
+  var a=document.getElementById('popav');if(!a)return;
+  var k='popav-${ev.id}';var v=false;try{v=localStorage.getItem(k)==='1'}catch(e){}
+  if(v){a.remove();return}
+  function bye(){a.remove();try{localStorage.setItem(k,'1')}catch(e){}}
+  var ok=document.getElementById('avok');if(ok)ok.onclick=bye;
+  a.addEventListener('click',function(e){if(e.target===a)bye()});
+  var p=document.getElementById('pop');
+  if(p){var po=document.getElementById('popok');
+    var openAv=function(){setTimeout(function(){var x=document.getElementById('popav');if(x)x.style.display='flex'},200)};
+    if(po)po.addEventListener('click',openAv);
+    p.addEventListener('click',function(e){if(e.target===p)openAv()});
+  } else a.style.display='flex';
+})();
+</script>` : ""}`, mode === "client" ? { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a> <a class="btn ghost small" href="/tutoriel">Tutoriel</a>`, logout: true, who: esc((s.user && s.user.name) || ""), avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : mode === "guest" ? { logout: true } : {});
 
   // NB : env_Photos/DB sont injectés par closure via globalRuntime (voir plus bas)
 }
@@ -2043,6 +2102,22 @@ export default {
         await setStep(DB, q.event_id, "devis", 1);
         await ensureContractForQuote(Object.assign({}, q, { status: "accepté", total: q.total || itemsTotal(parseItems(q.items)) }));
         return redirect("/espace");
+      }
+      if (path === "/tutoriel") {
+        if (!s || s.role !== "client") return redirect("/");
+        const ev = s.event;
+        const wa = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (s.user.name || s.user.email) + ". " + t)}`;
+        return html(layout("Tutoriel — votre espace", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:760px">
+  <div class="card">
+    <h2 style="margin-top:0">Comment fonctionne votre espace</h2>
+    <p class="muted" style="margin-top:0">Le même petit guide que celui affiché à votre première connexion — réaffichez-le quand vous voulez depuis l'onglet « Tutoriel » du menu.</p>
+    ${tutoSteps()}
+    ${ev && ev.guest_code ? `<p class="muted" style="margin-bottom:.4rem"><b>Pour vos invités</b> : lien <b>${esc((ORIGIN || "") + "/")}</b> avec le code <b>${esc(ev.guest_code)}</b> — tout est aussi dans votre espace, prêt à copier.</p>` : ""}
+    <p style="margin-bottom:0">Une question qui n'est pas là ? <a target="_blank" rel="noopener" href="${wa("Une question sur mon espace client :")}" >répondez-moi sur WhatsApp</a> — je vous guide.</p>
+  </div>
+  <p><a href="/espace">← Retour à mon espace</a> · <a href="/galerie">Ma galerie</a></p>
+</div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: esc(s.user.name || s.user.email), avatar: `<span class="avatar" title="${esc(s.user.name || s.user.email)}">${esc(initialsOf(s.user))}</span>` }));
       }
       if (path === "/espace/coordonnees" && isPost) {
         if (!s || s.role !== "client") return redirect("/");
