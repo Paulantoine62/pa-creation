@@ -265,6 +265,7 @@ function initialsOf(u) {
 }
 function layout(title, body, opts = {}) {
   const av = opts.avatar || (opts.nav === ADMIN_NAV ? `<span class="avatar avatar--logo" title="P.A. Création"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt=""></span>` : "");
+  const logoutHtml = opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : "";
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>P.A. Création — ${esc(title)}</title>
 <meta property="og:site_name" content="P.A. Création">
@@ -284,6 +285,17 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 .brand-sub{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);border-left:1px solid var(--line);padding-left:.7rem;margin-left:.15rem}
 @media (max-width:520px){.brand-sub{display:none}}
 .headright{display:inline-flex;gap:.7rem;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
+.mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
+.mnav-drop{display:none}
+@media (max-width:980px){
+  .mnav-toggle{display:block}
+  .headright .mn{display:none}
+  .mnav-drop{position:absolute;top:100%;left:0;right:0;background:rgba(250,246,240,.98);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);box-shadow:var(--sh);padding:.7rem 1rem 1rem;flex-direction:column;gap:.55rem;align-items:stretch;z-index:25}
+  .mnav-drop.open{display:flex}
+  .mnav-drop .btn{display:block;text-align:center;width:100%}
+  .mnav-drop form{margin:0}
+}
 .avatar{width:32px;height:32px;border-radius:50%;background:#fbf4e4;border:1.5px solid var(--acc);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.8rem;color:var(--acc2);flex:0 0 auto}
 .avatar--logo{background:#fff;padding:0}
 .avatar img{width:26px;height:26px;border-radius:50%;display:block}
@@ -407,8 +419,8 @@ td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 </style></head><body>
 <header class="top"><div class="wrap">
 <a class="brand" href="${SITE_HOME}"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="">P.A. Création${title && title !== "Portail" ? `<span class="brand-sub">${esc(String(title).replace(/ \d+.*$/, ""))}</span>` : ""}</a>
-<span class="spacer"></span><span class="headright">${av}${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : ""}</span>
-</div></header>
+<span class="spacer"></span><span class="headright">${av}<span class="mn">${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${logoutHtml}</span></span>${(opts.nav || opts.logout) ? `<button class="mnav-toggle" aria-label="Ouvrir le menu" aria-expanded="false" onclick="var d=document.getElementById('mnav');if(d){d.classList.toggle('open');this.setAttribute('aria-expanded',String(d.classList.contains('open')))}"><span></span><span></span><span></span></button>` : ""}
+</div>${(opts.nav || opts.logout) ? `<nav class="mnav-drop" id="mnav">${opts.nav || ""}${logoutHtml}</nav>` : ""}</header>
 ${body}
 <footer style="border-top:1px solid var(--line);padding:1rem;text-align:center;font-size:.8rem" class="muted"><a href="/legal">Mentions légales &amp; confidentialité</a> · SSL · Hébergement UE</footer>
 <div id="toast"></div>
