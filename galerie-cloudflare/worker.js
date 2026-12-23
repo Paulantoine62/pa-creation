@@ -296,6 +296,8 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
   .mnav-drop .btn{display:block;text-align:center;width:100%}
   .mnav-drop form{margin:0}
 }
+.mn .subcat{display:none}
+.mnav-drop a.subcat{display:block;padding:.32rem 0 .32rem 1.1rem;margin-left:.35rem;border-left:2px solid var(--line);color:var(--acc2);text-decoration:none;font-weight:600;font-size:.88rem}
 .avatar{width:32px;height:32px;border-radius:50%;background:#fbf4e4;border:1.5px solid var(--acc);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.8rem;color:var(--acc2);flex:0 0 auto}
 .avatar--logo{background:#fff;padding:0}
 .avatar img{width:26px;height:26px;border-radius:50%;display:block}
@@ -517,7 +519,9 @@ async function espacePage(s) {
   quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.signed_at ? "signé ✓" : q.status, u: `/doc/q/${q.id}`, signer: (!q.signed_at && (q.status === "envoyé" || q.status === "accepté") && q.token) ? `/signq/${q.token}` : "", arch: q.signed_key ? `/archive/q/${q.id}` : "" }));
   contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}`, signer: "", arch: c.signed_key ? `/archive/c/${c.id}` : "" }));
   invoices.forEach(i => docs.push({ t: "Facture", n: `FAC-${(i.created || "").slice(0, 4)}-${String(i.id).padStart(3, "0")}`, s: i.status, u: `/doc/f/${i.id}`, signer: "", arch: "" }));
-  const docsHtml = docs.length ? docs.map(d => `<tr><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
+  const ANCH = { Devis: "devis", Contrat: "contrat", Facture: "facture" };
+  const seenT = {};
+  const docsHtml = docs.length ? docs.map(d => { const a = !seenT[d.t] ? (ANCH[d.t] || "") : ""; seenT[d.t] = 1; return `<tr${a ? ` id="${a}"` : ""}><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`; }).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
   return layout("Mon espace", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
@@ -545,18 +549,18 @@ async function espacePage(s) {
     </div>
   </div>
   <div class="card" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
-    <img src="${SITE_HOME}assets/img/portrait-paul.webp" alt="Paul" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--acc)">
+    <img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="Logo P.A. Création" style="width:60px;height:60px;border-radius:50%;object-fit:cover;background:#fff;border:2px solid var(--acc);padding:4px">
     <div style="flex:1;min-width:200px"><b style="font-size:1.05rem">Paul — votre photographe</b><br><span class="muted">Une question sur votre dossier ? Je réponds en direct.</span></div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn small ghost" href="${waLink("Bonjour, j'ai une question sur mon dossier.")}" target="_blank" rel="noopener">WhatsApp</a> <a class="btn small ghost" href="${mailLink("Bonjour, j'ai une question sur mon dossier.")}">E-mail</a></div>
   </div>
-  <div class="card"><h3>Vos documents (devis, contrat, factures)</h3>
+  <div class="card" id="docs"><h3>Mes documents</h3>
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
     <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
   </div>
   ${!invoices.length ? `<div class="card"><h3>Votre facture</h3>
     ${ev && ev.facture_demandee ? `<p style="margin-bottom:0">Votre demande est bien transmise — votre photographe prépare votre facture, elle apparaîtra ici dès qu'elle sera émise.</p>` : ev ? `<p class="muted" style="margin-top:0">La facture n'est pas automatique : demandez-la quand vous en avez besoin (après le devis signé ou pour l'acompte).</p><form method="post" action="/espace/demande-facture" style="margin-bottom:0"><button class="btn">Demander la création de ma facture</button></form>` : `<p class="muted" style="margin-bottom:0">Votre facture apparaîtra ici dès que votre compte sera relié à un dossier.</p>`}
   </div>` : ""}
-  ${dossierFiles.length ? `<div class="card"><h3>Documents de votre dossier</h3>
+  ${dossierFiles.length ? `<div class="card" id="pieces"><h3>Documents de votre dossier</h3>
     <ul style="margin:.3rem 0 0;padding-left:1.2rem">${dossierFiles.map(x => `<li style="margin:.35rem 0"><a href="/docu/${x.id}" target="_blank" rel="noopener">${esc(x.name)}</a> <span class="muted">(${fmtSize(x.size)})</span></li>`).join("")}</ul>
     <p class="muted" style="margin:.6rem 0 0">Votre photographe a déposé ces documents pour vous.</p>
   </div>` : ""}
@@ -580,7 +584,7 @@ async function espacePage(s) {
       <p style="margin-top:.8rem"><button class="btn">Publier mon avis</button> <span class="muted">Visible par votre photographe ; il pourra, avec votre accord, le montrer à de futurs mariés.</span></p>
     </form>
   </div>` : ""}
-</div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a>`, logout: true, who: esc(u.name || u.email), avatar: `<span class="avatar" title="${esc(u.name || u.email)}">${esc(initialsOf(u))}</span>` });
+</div>`, { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="#docs">Mes documents</a><a class="subcat" href="#devis">Devis</a><a class="subcat" href="#contrat">Contrat</a><a class="subcat" href="#facture">Facture</a><a class="subcat" href="#pieces">Documents du dossier</a>`, logout: true, who: esc(u.name || u.email), avatar: `<span class="avatar" title="${esc(u.name || u.email)}">${esc(initialsOf(u))}</span>` });
 }
 function pillStatus(st) {
   const map = { brouillon: "draft", envoyé: "pub", signé: "pub", "signé ✓": "pub", payée: "pub", acompte: "pub", accepté: "pub", "à signer": "draft", envoyée: "pub", contrat: "pub" };
@@ -837,7 +841,7 @@ async function galleryPage(s, mode) {
     <p class="muted">Paul trie et retouche encore les plus belles images de votre journée.<br>Vous recevrez le lien définitif dès la publication — c'est pour très bientôt&nbsp;!</p>
     <p style="margin-top:1.2rem">${mode === "guest" ? '<a class="btn ghost" href="/">Retour</a>' : '<form method="post" action="/logout" style="display:inline"><button class="btn ghost">Se déconnecter</button></form>'}</p>
   </div>
-</div>`, { who: ev.couple, logout: mode === "client" });
+</div>`, mode === "client" ? { nav: `<a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: ev.couple, avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : { who: ev.couple, logout: mode === "client" });
   }
 
   const cellOf = p => {
@@ -936,7 +940,7 @@ async function pick(id,cat,btn){
     });
   }catch(e){toast(e.message)}
 }
-</script>` : ""}`, mode === "client" ? { nav: `<a class="btn ghost small" href="/espace">Mon espace</a>`, logout: true, who: esc((s.user && s.user.name) || ""), avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : mode === "guest" ? { logout: true } : {});
+</script>` : ""}`, mode === "client" ? { nav: `<a class="btn ghost small" href="/galerie">Ma galerie</a> <a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a>`, logout: true, who: esc((s.user && s.user.name) || ""), avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : mode === "guest" ? { logout: true } : {});
 
   // NB : env_Photos/DB sont injectés par closure via globalRuntime (voir plus bas)
 }
