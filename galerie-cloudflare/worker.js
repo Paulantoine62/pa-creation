@@ -187,9 +187,12 @@ async function session(req, env) {
 
 /* ================= Pages ================= */
 
+const SITE_HOME = "https://www." + "pa" + "creation" + ".fr/";
 function layout(title, body, opts = {}) {
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — P.A. Galerie</title>
+<title>P.A. Galerie — ${esc(title)}</title>
+<meta property="og:site_name" content="P.A. Galerie">
+<meta name="application-name" content="P.A. Galerie">
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/png" href="https://www.pacreation.fr/assets/img/logo-diaphragme.png">
 <style>
@@ -306,7 +309,7 @@ td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 .bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
 </style></head><body>
 <header class="top"><div class="wrap">
-<a class="brand" href="/"><img src="https://www.pacreation.fr/assets/img/logo-diaphragme.png" alt="">P.A. Galerie</a>
+<a class="brand" href="${SITE_HOME}"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="">P.A. Galerie</a>
 <span class="spacer"></span>${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : ""}
 </div></header>
 ${body}

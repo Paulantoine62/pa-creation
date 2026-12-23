@@ -19,6 +19,15 @@
     });
   }
 
+  /* --- La galerie s'ouvre toujours dans un nouvel onglet ---
+     (certains navigateurs intégrés à Instagram/WhatsApp ignorent target="_blank") */
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href*="://galerie."]') : null;
+    if (!a) return;
+    var w = window.open(a.href, "_blank");
+    if (w) { try { w.opener = null; } catch (err) {} e.preventDefault(); }
+  });
+
   /* --- En-tête compact au défilement --- */
   var header = document.querySelector(".site-header");
   if (header) {
