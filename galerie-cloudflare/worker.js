@@ -84,6 +84,9 @@ const INIT_SQL = [
   `CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER, stars INTEGER DEFAULT 5, text TEXT, created TEXT DEFAULT (datetime('now')))`,
   `CREATE TABLE IF NOT EXISTS leads (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, phone TEXT, ev_date TEXT, place TEXT, msg TEXT, status TEXT DEFAULT 'nouveau', devis_id INTEGER, event_id INTEGER, created TEXT DEFAULT (datetime('now')), ip TEXT)`,
   `CREATE TABLE IF NOT EXISTS event_files (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, key TEXT NOT NULL, size INTEGER DEFAULT 0, ctype TEXT, visible INTEGER DEFAULT 1, created TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS site_photos (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, caption TEXT, created TEXT DEFAULT (datetime('now')))`,
+  `CREATE TABLE IF NOT EXISTS site_kv (k TEXT PRIMARY KEY, v TEXT)`,
+  `CREATE TABLE IF NOT EXISTS event_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, body TEXT NOT NULL, created TEXT DEFAULT (datetime('now')))`,
 ];
 
 /* Catalogue maison (aligné sur la page tarifs du site) — sert aux devis & factures */
@@ -191,6 +194,7 @@ async function ensureDb(env) {
   await env.DB.batch(INIT_SQL.map(sql => env.DB.prepare(sql)));
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN welcome TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN cover_photo_id INTEGER`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN prep_json TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN published INTEGER DEFAULT 0`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE photos ADD COLUMN categorie TEXT`).run(); } catch { }
   for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 20", "balance_due TEXT", "signed_key TEXT"]) {
@@ -1046,7 +1050,7 @@ async function adminAccount(msg, uid) {
 }
 
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -1288,6 +1292,47 @@ async function adminQuoteForm(q, src) {
 </script>`, { nav: ADMIN_NAV, logout: true });
 }
 
+/* ================= Editeur du site vitrine (admin uniquement) ================= */
+async function adminSite(msg) {
+  const newsRow = await DB.prepare(`SELECT v FROM site_kv WHERE k='news'`).first();
+  let news = { fr: "", en: "" };
+  try { news = Object.assign(news, JSON.parse(newsRow.v || "{}")); } catch { }
+  const sps = await DB.prepare(`SELECT id, caption, created FROM site_photos ORDER BY id DESC LIMIT 30`).all().then(r => r.results);
+  return layout("Site — éditeur", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
+  <p><a href="/admin">← Tableau de bord</a></p>
+  <div class="card">
+    <h3>Bandeau d'actualité du site</h3>
+    ${msg ? `<p style="color:var(--acc2);font-weight:700;margin-top:0">${esc(msg)}</p>` : ""}
+    <p class="muted" style="margin-top:0">Ce texte s'affiche tout en haut du site pacreation.fr, en dessous du menu — français et anglais. Laisse vide pour ne rien afficher.</p>
+    <form method="post" action="/admin/site/news">
+      <label>Texte français</label><input name="fr" maxlength="140" value="${esc(news.fr)}" placeholder="Nouveau : dates 2027 ouvertes — réservez votre séance d'engagement offerte">
+      <label>Texte anglais</label><input name="en" maxlength="140" value="${esc(news.en)}" placeholder="Now booking 2027 weddings">
+      <p style="margin-top:.9rem"><button class="btn">Publier le bandeau</button></p>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Photos du fil défilant du site</h3>
+    <p class="muted" style="margin-top:0">Ajoute ici les photos que tu postes sur Instagram (mêmes fichiers) : elles apparaissent aussitôt dans la bande qui défile sur l'accueil du site, en plus des photos de départ. Les plus récentes en premier.</p>
+    <form id="spform" enctype="multipart/form-data" style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end">
+      <div style="flex:1;min-width:200px"><label>Photo (JPEG/WebP, 4 Mo max)</label><input id="spfile" type="file" accept="image/*"></div>
+      <div style="flex:1;min-width:160px"><label>Légende (facultative)</label><input id="spcap" maxlength="80" placeholder="Mariage au Château de Tilques"></div>
+      <div><button type="button" class="btn" id="spbtn">Ajouter au site</button></div>
+    </form>
+    ${sps.length ? `<table style="margin-top:1rem"><tr><th>Photo</th><th>Légende</th><th>Ajoutée le</th><th></th></tr>${sps.map(p => `<tr><td><a href="/site-photo/${p.id}" target="_blank" rel="noopener">voir</a></td><td>${esc(p.caption || "—")}</td><td>${esc((p.created || "").slice(0, 16))}</td><td style="text-align:right"><form method="post" action="/admin/site/photos/${p.id}/delete" style="display:inline" onsubmit="return confirm('Retirer cette photo du site ?')"><button class="btn danger small">Retirer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucune photo ajoutée pour l'instant — le site garde sa sélection d'origine.</p>`}
+  </div>
+  <p class="muted">Import automatique depuis Instagram : possible dès que ton compte Instagram sera relié à un compte professionnel Meta — on le configurera ensemble quand tu voudras. En attendant, cet onglet fait le travail en 30 secondes par photo.</p>
+</div>
+<script>
+document.getElementById('spbtn').onclick=async()=>{
+  const f=document.getElementById('spfile');if(!f.files.length){toast('Choisis d\\'abord une photo');return}
+  const fd=new FormData();fd.append('file',f.files[0]);fd.append('caption',document.getElementById('spcap').value||'');
+  const r=await fetch('/admin/site/photos/add',{method:'POST',body:fd});
+  toast(await r.text());if(r.ok)setTimeout(()=>location.reload(),900);
+};
+</script>`, { nav: ADMIN_NAV, logout: true });
+}
+
 async function adminContratForm(devisId) {
   const x = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+devisId).first();
   if (!x) return redirect("/admin/devis");
@@ -1388,6 +1433,9 @@ async function adminEvent(id, q) {
   const nTir = await DB.prepare(`SELECT COUNT(*) n FROM selections WHERE event_id=? AND category='tirages'`).bind(id).first();
   const nPreview = photos.filter(p => p.preview_key).length;
   const nOriginal = photos.filter(p => p.original_key).length;
+  let prep = { horaires: "", invites: "", contact: "", contact_tel: "", other: "" };
+  try { prep = Object.assign(prep, JSON.parse(e.prep_json || "{}")); } catch { }
+  const notes = await DB.prepare(`SELECT id, body, created FROM event_notes WHERE event_id=? ORDER BY id DESC`).bind(id).all().then(r => r.results);
   const quotesEv = (await DB.prepare(`SELECT * FROM quotes WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
   const invEv = (await DB.prepare(`SELECT * FROM invoices WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
   const conEv = (await DB.prepare(`SELECT * FROM contracts WHERE event_id=? ORDER BY id DESC`).bind(id).all()).results;
@@ -1420,6 +1468,7 @@ async function adminEvent(id, q) {
     <button data-t="publication">Publication</button>
     <button data-t="clients">Clients &amp; sélections</button>
     <button data-t="documents">Documents</button>
+    <button data-t="prep">Préparation</button>
   </div>
   <div class="tabpanel" data-panel="reglages">
   <div class="card">
@@ -1624,6 +1673,33 @@ async function adminEvent(id, q) {
 
   <div class="card"><h3>Avis déposés par les clients</h3>
     ${avisEv.length ? `<table><thead><tr><th>Note</th><th>Avis</th><th>Par</th><th>Le</th></tr></thead><tbody>${avisEv.map(r => `<tr><td><b>${"★".repeat(r.stars)}${"☆".repeat(5 - r.stars)}</b></td><td>${esc(r.text || "")}</td><td>${esc(r.email || "—")}</td><td class="muted">${esc((r.created || "").slice(0, 10))}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">Aucun avis pour l'instant. Le client voit le bouton « Déposer mon avis » dès que la galerie est publiée.</p>`}
+  </div>
+  </div>
+
+  <div class="tabpanel" data-panel="prep" hidden>
+  <div class="card">
+    <h3>Préparer le mariage</h3>
+    <p class="muted" style="margin-top:0">Tes notes de préparation — visibles uniquement par toi, jamais par les clients. Les horaires à confirmer selon la prestation choisie, le nombre d'invités, qui contacter sur place.</p>
+    <form method="post" action="/admin/event/${id}/prep">
+      <label>Horaires de la journée (selon la prestation)</label>
+      <textarea name="horaires" rows="5" placeholder="13h30 préparatifs mariée (chambre nord)&#10;15h00 préparatifs marié&#10;16h30 cérémonie laïque&#10;18h30 cocktail — fin 23h30 soirée">${esc(prep.horaires || "")}</textarea>
+      <div class="row">
+        <div><label>Nombre d'invités</label><input name="invites" type="number" min="0" max="2000" value="${esc(String(prep.invites || ""))}" placeholder="120"></div>
+        <div><label>Personne à contacter sur place</label><input name="contact" value="${esc(prep.contact || "")}" placeholder="Témoine — Sophie"></div>
+        <div><label>Téléphone du contact</label><input name="contact_tel" value="${esc(prep.contact_tel || "")}" placeholder="06 xx xx xx xx"></div>
+      </div>
+      <label>Autres précisions (accès, parking, réunion, repas fournisseurs…)</label>
+      <textarea name="other" rows="3">${esc(prep.other || "")}</textarea>
+      <p style="margin-top:.9rem"><button class="btn">Enregistrer la fiche</button></p>
+    </form>
+  </div>
+  <div class="card">
+    <h3>Notes libres</h3>
+    <form method="post" action="/admin/event/${id}/notes" style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end">
+      <div style="flex:1;min-width:220px"><label>Ajouter une note (un paragraphe, une ligne par note)</label><input name="body" maxlength="600" required placeholder="Prévoir rallonge électrique pour la borne — vérifier avec le château"></div>
+      <div><button class="btn">Ajouter</button></div>
+    </form>
+    ${notes.length ? `<ul style="margin:.9rem 0 0;padding-left:1.2rem">${notes.map(nt => `<li style="margin:.4rem 0">${esc(nt.body)} <span class="muted" style="font-size:.75rem">${esc((nt.created || "").slice(0, 16))}</span> <form method="post" action="/admin/event/${id}/notes/${nt.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer cette note ?')"><button class="btn ghost small">✕</button></form></li>`).join("")}</ul>` : `<p class="muted" style="margin-bottom:0">Aucune note pour ce dossier.</p>`}
   </div>
   </div>
 
@@ -2092,6 +2168,28 @@ export default {
         return new Response(csv + "\n", { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="selections_${m[1]}.csv"` } });
       }
 
+      /* ---------- Contenu public lu par le site vitrine (pacreation.fr) ---------- */
+      m = path.match(/^\/site\/photos\.json$/);
+      if (m) {
+        const rows = await DB.prepare(`SELECT id, caption FROM site_photos ORDER BY id DESC LIMIT 18`).all().then(r => r.results);
+        return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || "" })) }),
+          { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
+      }
+      m = path.match(/^\/site\/news\.json$/);
+      if (m) {
+        const row = await DB.prepare(`SELECT v FROM site_kv WHERE k='news'`).first();
+        let n = { fr: "", en: "" }; try { n = Object.assign(n, JSON.parse(row.v || "{}")); } catch { }
+        return new Response(JSON.stringify(n), { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" } });
+      }
+      m = path.match(/^\/site-photo\/(\d+)$/);
+      if (m) {
+        const sp = await DB.prepare(`SELECT key FROM site_photos WHERE id=?`).bind(+m[1]).first();
+        if (!sp) return new Response("Photo inconnue", { status: 404 });
+        const obj = await BUCKET.get(sp.key);
+        if (!obj) return new Response("Photo absente", { status: 404 });
+        return new Response(obj.body, { headers: { "Content-Type": (obj.httpMetadata && obj.httpMetadata.contentType) || "image/jpeg", "Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" } });
+      }
+
       /* ---------- Admin ---------- */
       if (path.startsWith("/admin")) {
         if (!s || s.role !== "admin") return redirect("/");
@@ -2400,6 +2498,54 @@ export default {
         }
 
         /* ---- Documents du dossier (PDF, images, tout fichier) ---- */
+        if (path === "/admin/site" && !isPost) return html(await adminSite(url.searchParams.get("ok") ? "Enregistré — le site est à jour en quelques secondes." : ""));
+        if (path === "/admin/site/news" && isPost) {
+          const f = await formFields();
+          await DB.prepare(`INSERT INTO site_kv (k, v) VALUES ('news', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`)
+            .bind(JSON.stringify({ fr: String(f.fr || "").slice(0, 140), en: String(f.en || "").slice(0, 140) })).run();
+          return redirect("/admin/site?ok=1");
+        }
+        if (path === "/admin/site/photos/add" && isPost) {
+          const fd = await req.formData();
+          const file = fd.get("file"); const caption = String(fd.get("caption") || "").slice(0, 80);
+          if (!file || !file.size) return new Response("Aucun fichier", { status: 400 });
+          if (file.size > 5 * 1024 * 1024) return new Response("Photo trop volumineuse (5 Mo max)", { status: 400 });
+          const ctype = String(file.type || "");
+          if (!/^image\/(jpeg|jpg|png|webp)$/i.test(ctype)) return new Response("Format non accepté — utilisez JPEG, PNG ou WebP", { status: 400 });
+          const safe = (String(file.name || "photo").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 40) || "photo");
+          const key = `site/photos/${rnd(8)}-${safe}`;
+          await BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: ctype, cacheControl: "public, max-age=31536000" } });
+          await DB.prepare(`INSERT INTO site_photos (key, caption) VALUES (?,?)`).bind(key, caption || null).run();
+          return new Response("Photo ajoutée au site");
+        }
+        m = path.match(/^\/admin\/site\/photos\/(\d+)\/delete$/);
+        if (m && isPost) {
+          const sp = await DB.prepare(`SELECT key FROM site_photos WHERE id=?`).bind(+m[1]).first();
+          if (sp) { try { await BUCKET.delete(sp.key); } catch { } await DB.prepare(`DELETE FROM site_photos WHERE id=?`).bind(+m[1]).run(); }
+          return redirect("/admin/site");
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/prep$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE events SET prep_json=? WHERE id=?`).bind(JSON.stringify({
+            horaires: String(f.horaires || "").slice(0, 4000), invites: String(f.invites || "").slice(0, 8),
+            contact: String(f.contact || "").slice(0, 120), contact_tel: String(f.contact_tel || "").slice(0, 30),
+            other: String(f.other || "").slice(0, 2000),
+          }), +m[1]).run();
+          return redirect(`/admin/event/${m[1]}?tab=prep`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/notes$/);
+        if (m && isPost) {
+          const f = await formFields();
+          const body = String(f.body || "").trim().slice(0, 600);
+          if (body) await DB.prepare(`INSERT INTO event_notes (event_id, body) VALUES (?,?)`).bind(+m[1], body).run();
+          return redirect(`/admin/event/${m[1]}?tab=prep`);
+        }
+        m = path.match(/^\/admin\/event\/(\d+)\/notes\/(\d+)\/delete$/);
+        if (m && isPost) {
+          await DB.prepare(`DELETE FROM event_notes WHERE id=? AND event_id=?`).bind(+m[2], +m[1]).run();
+          return redirect(`/admin/event/${m[1]}?tab=prep`);
+        }
         m = path.match(/^\/admin\/event\/(\d+)\/files$/);
         if (m && isPost) {
           const fd = await req.formData();

@@ -360,6 +360,11 @@ a { color: var(--accent-dark); }
   height: 210px; width: auto; border-radius: 12px; flex: 0 0 auto;
   box-shadow: 0 6px 18px rgba(38, 34, 30, .18);
 }
+/* tactile : le deroulement est pilote en JS (defile doucement, le doigt reprend la main) */
+.marquee.touch { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.marquee.touch::-webkit-scrollbar { display: none; }
+.marquee.touch .marquee__track { animation: none; }
+@media (max-width: 640px) { .marquee img { height: 150px; } }
 
 /* --- Étapes --- */
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.1rem; counter-reset: etape; }
@@ -408,6 +413,12 @@ a { color: var(--accent-dark); }
 .wa-float:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(18, 105, 50, .45); }
 @media (max-width: 480px) { .wa-float span { display: none; } .wa-float { padding: .8rem; } }
 
+/* ---------- Bandeau d'actualite (pilote depuis l'espace photographe) ---------- */
+.actu-band {
+  background: var(--ink); color: #f6ecd8; text-align: center;
+  font-size: .86rem; font-weight: 600; letter-spacing: .02em;
+  padding: .55rem 1rem;
+}
 /* ---------- Selecteur de langue (drapeau) ---------- */
 .lang-switch {
   display: inline-flex; align-items: center; gap: .35rem;
@@ -424,6 +435,23 @@ a { color: var(--accent-dark); }
 /* ---------- Optimisations telephones ---------- */
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: 86px; }
 .wa-float { bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
+/* pile de boutons au-dessus de WhatsApp : Instagram, appel, SMS */
+.fab-stack {
+  position: fixed; right: 1.1rem; z-index: 70;
+  bottom: calc(5.1rem + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: .55rem;
+}
+.fab {
+  width: 46px; height: 46px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; text-decoration: none;
+  box-shadow: 0 8px 20px rgba(38, 34, 30, .3);
+  transition: transform .18s ease;
+}
+.fab:hover { transform: translateY(-2px); }
+.fab--ig { background: #c13584; }
+.fab--tel { background: var(--ink); }
+.fab--sms { background: var(--accent); }
 @media (max-width: 640px) {
   .site-header__inner { min-height: 62px; }
   .brand img { width: 38px; height: 38px; }

@@ -156,6 +156,72 @@
     '<path d="M16 3C9.4 3 4 8.3 4 14.9c0 2.6.9 5 2.4 7L4 29l7.3-2.3c1.5.8 3.1 1.2 4.7 1.2 6.6 0 12-5.3 12-11.9C28 8.3 22.6 3 16 3zm0 21.8c-1.5 0-3-.4-4.3-1.1l-.3-.2-4.3 1.4 1.4-4.2-.2-.3a10.5 10.5 0 0 1-1.7-5.5C6.6 9.8 10.8 5.7 16 5.7s9.4 4.2 9.4 9.3-4.2 9.8-9.4 9.8zm5.3-7c-.3-.1-1.7-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1a8.5 8.5 0 0 1-4.2-3.7c-.3-.5.3-.5.9-1.6.1-.2 0-.4 0-.5l-1-2.3c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.2.2 2.1 3.3 5.2 4.6 1.9.8 2.7.9 3.6.8.6-.1 1.7-.7 1.9-1.4.2-.7.2-1.2.2-1.4-.1-.1-.3-.2-.5-.4z"/></svg>' +
     '<span>WhatsApp</span>';
   document.body.appendChild(wa);
+
+  /* ====== Pile de boutons : Instagram, Appeler, SMS (au-dessus de WhatsApp) ====== */
+  var stack = document.createElement("div");
+  stack.className = "fab-stack";
+  stack.innerHTML =
+    '<a class="fab fab--ig" href="https://www.instagram.com/pacreation.photographe" target="_blank" rel="noopener" title="@pacreation.photographe" aria-label="Voir ma page Instagram @pacreation.photographe">' +
+    '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="1.9" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.2" cy="6.8" r="1.15" fill="#fff" stroke="none"/></svg></a>' +
+    '<a class="fab fab--tel" href="tel:+33672515268" title="Appeler le 06 72 51 52 68" aria-label="Appeler le 06 72 51 52 68">' +
+    '<svg viewBox="0 0 24 24" width="21" height="21" fill="#fff" aria-hidden="true"><path d="M6.6 10.8a15.6 15.6 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.8 21 3 13.2 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.4 0 .8-.2 1l-2.3 2.2z"/></svg></a>' +
+    '<a class="fab fab--sms" href="sms:+33672515268" title="Envoyer un SMS au 06 72 51 52 68" aria-label="Envoyer un SMS au 06 72 51 52 68">' +
+    '<svg viewBox="0 0 24 24" width="21" height="21" fill="#fff" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.7 1.4 5 3.7 6.6-.2.9-.8 2.3-2 3.4 2.5-.2 4.4-1.2 5.5-2 .9.2 1.8.3 2.8.3 5.5 0 10-3.9 10-8.7S17.5 3 12 3z"/></svg></a>';
+  document.body.appendChild(stack);
+})();
+
+/* ---------- Bande photo « filante » : sur telephone elle defile doucement, le doigt reprend la main ---------- */
+(function () {
+  var mq = document.querySelector(".marquee");
+  if (!mq) return;
+  var track = mq.querySelector(".marquee__track");
+  if (!track) return;
+  var touch = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!touch || reduce) return;
+  mq.classList.add("touch");
+  var paused = false, resumeTimer = null;
+  mq.addEventListener("touchstart", function () {
+    paused = true;
+    if (resumeTimer) clearTimeout(resumeTimer);
+  }, { passive: true });
+  mq.addEventListener("touchend", function () {
+    if (resumeTimer) clearTimeout(resumeTimer);
+    resumeTimer = setTimeout(function () { paused = false; }, 2500); /* le client garde la main 2,5 s apres son dernier geste */
+  }, { passive: true });
+  function half() { return track.scrollWidth / 2; }
+  function step() {
+    if (!paused && document.visibilityState === "visible") {
+      mq.scrollLeft += 0.6;
+      if (mq.scrollLeft >= half()) mq.scrollLeft -= half(); /* boucle sans accroc */
+    }
+    requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+})();
+
+/* ---------- Contenu pilote depuis l'espace photographe : fil de photos + bandeau d'actu ---------- */
+(function () {
+  var API = "https://galerie." + "pa" + "creation" + ".fr";
+  var mq = document.querySelector(".marquee__track");
+  if (mq) {
+    fetch(API + "/site/photos.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (!j || !j.photos || !j.photos.length) return;
+      var html = j.photos.map(function (p) { return '<img src="' + p.u + '" alt="' + (p.c || "Photo recente P.A. Creation") + '" loading="lazy">'; }).join("");
+      mq.innerHTML = html + html; /* deux copies pour la boucle */
+    }).catch(function () { /* hors ligne : les photos embarquees restent en place */ });
+  }
+  fetch(API + "/site/news.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j) return;
+    var en = location.pathname.indexOf("/en/") === 0;
+    var txt = en ? j.en : j.fr;
+    if (!txt) return;
+    var b = document.createElement("div");
+    b.className = "actu-band";
+    b.textContent = txt;
+    var h = document.querySelector(".site-header");
+    if (h && h.parentNode) h.parentNode.insertBefore(b, h.nextSibling);
+  }).catch(function () { });
 })();
 
 /* ---------- Ecran de chargement « bocal » : le logo se remplit comme on remplirait un bocal ---------- */
