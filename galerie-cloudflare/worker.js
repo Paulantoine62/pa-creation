@@ -298,6 +298,8 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 }
 .mn .subcat{display:none}
 .mnav-drop a.subcat{display:block;padding:.32rem 0 .32rem 1.1rem;margin-left:.35rem;border-left:2px solid var(--line);color:var(--acc2);text-decoration:none;font-weight:600;font-size:.88rem}
+.cover-hero .cd{display:inline-block;background:var(--acc);color:#1d1a17;border-radius:999px;padding:.18rem .8rem;font-weight:800;font-size:1rem;vertical-align:middle;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.cover-hero .cdsub{font-size:.85em;font-weight:500;opacity:.92;margin-top:.35rem}
 .avatar{width:32px;height:32px;border-radius:50%;background:#fbf4e4;border:1.5px solid var(--acc);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.8rem;color:var(--acc2);flex:0 0 auto}
 .avatar--logo{background:#fff;padding:0}
 .avatar img{width:26px;height:26px;border-radius:50%;display:block}
@@ -523,10 +525,27 @@ async function espacePage(s) {
   const seenT = {};
   const docsHtml = docs.length ? docs.map(d => { const a = !seenT[d.t] ? (ANCH[d.t] || "") : ""; seenT[d.t] = 1; return `<tr${a ? ` id="${a}"` : ""}><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`; }).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
+  const firstsOf = (ev && ev.couple) ? String(ev.couple).split("&").map(x => x.trim().split(/[\s/]+/)[0]).filter(Boolean).slice(0, 2).join(" & ") : "";
+  const firstName = firstsOf || (String(u.name || "").trim().split(/\s+/)[0] || "");
+  let cd = null;
+  if (ev && ev.wedding_date) {
+    const wd = new Date(String(ev.wedding_date) + "T12:00:00");
+    if (!isNaN(wd.getTime())) {
+      const t0 = new Date(); const midi = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate(), 12);
+      const days = Math.round((wd.getTime() - midi.getTime()) / 86400000);
+      if (days > 0) cd = { big: "J-" + days, sub: days === 1 ? "Encore un tout petit jour avant votre grand jour !" : `Plus que <b>${days} jours</b> avant votre grand jour`, past: false };
+      else if (days === 0) cd = { big: "J-0", sub: "C'est <b>aujourd'hui</b> ! Profitez de chaque instant.", past: false };
+      else cd = { big: null, sub: "", past: true };
+    }
+  }
   return layout("Mon espace", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
-  <div class="cover-hero${cover ? "" : " cover-hero--plain"}">${cover ? `<img src="/p/${cover.id}/preview" alt="">` : ""}<div class="legende">Bonjour ${esc(u.name || "bienvenue")}${ev ? ` · ${esc(ev.couple)}` : ""}</div></div>
+  <div class="cover-hero${cover ? "" : " cover-hero--plain"}">${cover ? `<img src="/p/${cover.id}/preview" alt="">` : ""}<div class="legende">Bonjour ${esc(firstName || "vous")}${cd && cd.big ? ` <span class="cd">${cd.big}</span>` : ""}${cd && cd.sub ? `<div class="cdsub">${cd.sub}</div>` : ""}</div></div>
   ${ev ? `<p class="muted" style="margin-top:-.3rem">Dossier <b>${esc(ev.couple)}</b>${ev.wedding_date ? ` · mariage du ${esc(ev.wedding_date)}` : ""}</p>` : `<div class="card" style="border-left:4px solid var(--acc)">Votre compte est créé ✓ Votre photographe va le relier à votre dossier — vous recevrez une notification dès que votre galerie et vos documents y apparaîtront.</div>`}
+  ${ev && cd && cd.past && !ev.published ? `<div class="card" style="border-left:4px solid var(--acc)"><h3>Vos photos arrivent !</h3>
+    <p class="muted" style="margin-bottom:.6rem">Votre mariage du ${esc(String(ev.wedding_date).slice(8, 10) + "/" + String(ev.wedding_date).slice(5, 7) + "/" + String(ev.wedding_date).slice(0, 4))} est passé — Paul trie, sélectionne et retouche déjà vos plus belles images. La galerie s'ouvrira ici même dès la livraison, vous recevrez un e-mail.</p>
+    <p style="margin:0">En attendant, si la prestation vous a plu, un petit mot l'aide beaucoup : <a href="https://g.page/r/CY7X2jMEBlMHEAE/review" target="_blank" rel="noopener">laisser un avis Google ↗</a>${myAvis ? "" : ` ou <a href="#avis">écrire un mot pour Paul juste en dessous</a>`}.</p>
+  </div>` : ""}
   ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div>
     ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape en cours chez votre photographe. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
   </div>` : ""}
@@ -544,8 +563,8 @@ async function espacePage(s) {
     </div>
     <div class="card center">
       <h3>Laisser un avis</h3>
-      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && ev.published ? `<p class="muted">Votre galerie est livrée — quelques mots suffiraient à beaucoup !</p><a class="btn" style="width:100%" href="#avis">Déposer mon avis</a>` : `<p class="muted">Proposé dès la livraison de votre galerie.</p>`}
-      ${ev && ev.published ? `<a class="btn small ghost" style="width:100%;margin-top:.5rem" target="_blank" rel="noopener" href="https://g.page/r/CY7X2jMEBlMHEAE/review">Laisser un avis Google ↗</a>` : ""}
+      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && (ev.published || (cd && cd.past)) ? `<p class="muted">Quelques mots sur la prestation suffiraient à beaucoup !</p><a class="btn" style="width:100%" href="#avis">Déposer mon avis</a>` : `<p class="muted">Proposé dès la livraison de votre galerie.</p>`}
+      ${ev && (ev.published || (cd && cd.past)) ? `<a class="btn small ghost" style="width:100%;margin-top:.5rem" target="_blank" rel="noopener" href="https://g.page/r/CY7X2jMEBlMHEAE/review">Laisser un avis Google ↗</a>` : ""}
     </div>
   </div>
   <div class="card" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
@@ -576,7 +595,7 @@ async function espacePage(s) {
       <p style="margin-top:.8rem"><button class="btn small">Enregistrer</button></p>
     </form>
   </div>
-  ${ev && ev.published && !myAvis ? `
+  ${ev && (ev.published || (cd && cd.past)) && !myAvis ? `
   <div class="card" id="avis"><h3>Votre avis</h3>
     <form method="post" action="/espace/avis">
       <div class="row"><div style="max-width:180px"><label>Votre note</label><select name="stars"><option>5 — Parfait</option><option>4</option><option>3</option><option>2</option><option>1</option></select></div></div>
