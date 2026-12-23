@@ -118,14 +118,21 @@ function parseItems(j) { try { const a = JSON.parse(j || "[]"); return Array.isA
 function itemsTotal(items) { return items.reduce((s, x) => s + x.q * x.p, 0); }
 /* lignes calculées depuis le formulaire express (formules, options, km) — identique à la création et à la modification */
 function expressItems(f) {
-  let items = [];
-  if (f.express) {
+  const kmLine = CATALOG[1].items[5].l;
+  // regle d'or : des que Paul a des lignes sous les yeux (createur), CE SONT SES PRIX QUI COMPTENT,
+  // meme s'il a coche une formule — la formule n'est qu'un point de depart (geste commercial possible).
+  const manual = parseItems(f.items).filter(x => x.l !== kmLine);
+  let items;
+  if (manual.length) {
+    items = manual;
+  } else if (f.express) {
+    items = [];
     const fo = CATALOG[0].items[f.express === "gold" ? 1 : 0];
     items.push({ l: fo.l, q: 1, p: fo.p });
     const addOpt = (key, idx) => { if (f[key]) { const it = CATALOG[1].items[idx]; items.push({ l: it.l, q: 1, p: it.p }); } };
     addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hd", 3); addOpt("opt_hsup", 4);
   } else {
-    items = parseItems(f.items).filter(x => x.l !== CATALOG[1].items[5].l);
+    items = [];
   }
   const km = Math.max(0, Math.min(2000, +f.km || 0));
   if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
@@ -1074,8 +1081,11 @@ function builderHtml(items) {
       var t = 0; rows.forEach(function(r){ t += r.q * r.p; });
       document.getElementById('itot').textContent = money(t);
       tb.dataset.sum = t;
+      tb.dataset.rows = rows.length;
       try { document.dispatchEvent(new Event('pabuilder')); } catch (e) { }
     }
+    window.__paSetRows = function (r) { rows = r; render(); };
+    window.__paGetRows = function () { return rows; };
     tb.addEventListener('input', function(e){ var i=e.target.dataset.i, f=e.target.dataset.f; if(i===undefined)return; rows[i][f] = f==='l' ? e.target.value : (+e.target.value||0); var t=0; rows.forEach(function(r){t+=r.q*r.p;}); document.getElementById('itot').textContent = money(t); tb.dataset.sum = t; try { document.dispatchEvent(new Event('pabuilder')); } catch (e) { } });
     tb.addEventListener('click', function(e){ var d=e.target.dataset.del; if(d!==undefined){ rows.splice(+d,1); render(); } });
     document.getElementById('addLine').onclick = function(){
@@ -1185,7 +1195,7 @@ async function adminQuoteForm(q, src) {
   <p><a href="/admin/devis">← Tous les devis</a></p>
   <div class="card"><h3>${editId ? `Modifier le devis ${quoteRef(src)}` : "Nouveau devis"}</h3>
     ${src && src.signed_at ? `<div style="background:#fbeeec;border:1px solid #b3402e;border-radius:8px;padding:.6rem .9rem;margin-bottom:.6rem">Ce devis a déjà été signé par « ${esc(src.signed_name)} ». <b>Le modifier effacera sa signature</b> — le client devra redonner son accord (la copie signée archivée reste dans le dossier).</div>` : ""}
-    <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul.${editId ? " Cocher une formule remplace les lignes actuelles." : ""}</p>
+    <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul. Une formule cochée remplit les lignes : <b>ensuite, les prix que tu changes dans les lignes ont toujours la priorité</b> (geste commercial), ils ne seront jamais écrasés.</p>
     <form method="post" action="${editId ? `/admin/devis/${editId}/edit` : "/admin/devis/new"}">
       <div class="row">
         <div><label>Nom des clients *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
@@ -1231,21 +1241,41 @@ async function adminQuoteForm(q, src) {
 <script>
 (function () {
   var F = document.querySelector('form');
-  var FORM01 = ${JSON.stringify({ classique: CATALOG[0].items[0].p, gold: CATALOG[0].items[1].p })};
+  var FORMS = ${JSON.stringify({ classique: CATALOG[0].items[0], gold: CATALOG[0].items[1] })};
   var OP = ${JSON.stringify(CATALOG[1].items.map(x => x.p))};
+  var OPTS = ${JSON.stringify(CATALOG[1].items.slice(0, 5))};
   var OPT = ["opt_borne", "opt_bornes", "opt_seance", "opt_hd", "opt_hsup"];
   function mny(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'; }
+  function tbEl() { return F.querySelector('#itab'); }
+  function manualRows() { var tb = tbEl(); return tb && +tb.dataset.rows > 0; }
   function upd() {
     if (!F) return;
     var rem = Math.min(90, Math.max(0, +F.remise.value || 0));
     var sub = 0, ex = F.express ? F.express.value : "";
-    if (ex) { sub += FORM01[ex] || 0; OPT.forEach(function (n, i) { if (F[n] && F[n].checked) sub += OP[i]; }); }
-    else { var tb = F.querySelector('#itab'); if (tb) sub += +(tb.dataset.sum || 0); }
+    var tb = tbEl();
+    if (manualRows()) { sub += +(tb.dataset.sum || 0); }
+    else if (ex) { sub += FORMS[ex].p || 0; OPT.forEach(function (n, i) { if (F[n] && F[n].checked) sub += OP[i]; }); }
     var km = Math.max(0, Math.min(2000, +F.km.value || 0)); if (km) sub += km * OP[5];
     var fin = Math.round(sub * (1 - rem / 100) * 100) / 100;
     document.getElementById('liveTot').textContent = mny(fin);
     document.getElementById('liveRem').textContent = rem > 0 ? ("remise " + rem + " % — soit −" + mny(Math.round((sub - fin) * 100) / 100)) : "";
   }
+  // cliquer une formule remplit les lignes avec le catalogue : ensuite les prix SAISIS restent les vrais
+  if (F.express) Array.prototype.forEach.call(F.express, function (r) {
+    r.addEventListener('change', function () {
+      if (!r.value || !window.__paSetRows) return;
+      var rows = [{ l: FORMS[r.value].l, q: 1, p: FORMS[r.value].p }];
+      OPT.forEach(function (n, i) { if (F[n] && F[n].checked) rows.push({ l: OPTS[i].l, q: 1, p: OPTS[i].p }); });
+      __paSetRows(rows);
+      var d = F.querySelector('details'); if (d) d.open = true;
+    });
+  });
+  OPT.forEach(function (n) { if (F[n]) F[n].addEventListener('change', function () {
+    if (!F.express || !F.express.value || !window.__paSetRows || !manualRows()) return;
+    var keep = __paGetRows().filter(function (x) { return !OPTS.some(function (o) { return o.l === x.l; }); });
+    OPT.forEach(function (k, i) { if (F[k] && F[k].checked && !keep.some(function (x) { return x.l === OPTS[i].l; })) keep.push({ l: OPTS[i].l, q: 1, p: OPTS[i].p }); });
+    __paSetRows(keep);
+  }); });
   F.addEventListener('input', upd); F.addEventListener('change', upd);
   document.addEventListener('pabuilder', upd);
   upd();
