@@ -82,8 +82,11 @@ a { color: var(--accent-dark); }
 }
 .site-header__inner {
   display: flex; align-items: center; justify-content: space-between;
-  gap: 1rem; min-height: 72px;
+  gap: 1rem; min-height: 72px; flex-wrap: nowrap;
 }
+.site-header__inner .brand { flex: 0 0 auto; min-width: 0; }
+.site-header__inner .lang-switch { flex: 0 0 auto; }
+.site-header__inner .nav { min-width: 0; }
 .brand { display: flex; align-items: center; gap: .7rem; text-decoration: none; color: var(--ink); }
 .brand img { width: 46px; height: 46px; border-radius: 50%; }
 .brand__name { font-family: var(--serif); font-size: 1.25rem; font-weight: 700; white-space: nowrap; }
