@@ -1624,6 +1624,7 @@ async function adminReseauForm(q) {
       </select></div>
       <div><label>Date et heure de publication</label><input type="datetime-local" name="quand" value="${quandVal}"></div>
     </div>
+    <p id="conseil" class="muted" style="font-size:.85rem"></p>
     <label>Texte de la publication</label>
     <textarea name="caption" rows="6" style="width:100%" placeholder="Le texte que tu copieras dans Instagram...">${esc((p && p.caption) || "")}</textarea>
     <label>Hashtags (facultatif)</label>
@@ -1662,6 +1663,38 @@ async function adminReseauForm(q) {
   }
   g.addEventListener('change', sync);
   sync();
+  function meilleurCreneau(reseau){
+    var h = new Date();
+    for (var off = 0; off < 21; off++) {
+      var d = new Date(h.getTime() + off * 86400000);
+      var j = d.getDay();
+      var creneaux = [];
+      if (reseau === 'instagram') { if (j === 2 || j === 3 || j === 4) creneaux = ['12:15', '18:30']; if (j === 0) creneaux = ['10:30']; }
+      else if (reseau === 'facebook') { if (j >= 2 && j <= 5) creneaux = ['10:00', '15:00']; }
+      else { if (j === 2 || j === 3 || j === 4) creneaux = ['18:30']; }
+      for (var c = 0; c < creneaux.length; c++) {
+        var pp = creneaux[c].split(':');
+        var slot = new Date(d.getFullYear(), d.getMonth(), d.getDate(), +pp[0], +pp[1]);
+        if (slot - h > 2 * 3600000) return slot;
+      }
+    }
+    return null;
+  }
+  function pad(n){ return (n < 10 ? '0' : '') + n; }
+  function fmtDT(d){ return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function fmtFR(d){ return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); }
+  var sel = document.querySelector('select[name=reseau]');
+  var quand = document.querySelector('input[name=quand]');
+  var box = document.getElementById('conseil');
+  function conseil(){
+    var s = meilleurCreneau(sel.value);
+    if (!s) { box.innerHTML = ''; return; }
+    if (!quand.value) quand.value = fmtDT(s);
+    box.innerHTML = 'Meilleur créneau pour ce réseau : <b style="text-transform:capitalize">' + fmtFR(s) + '</b> <button type="button" class="btn ghost small" id="prendre">Le prendre</button>';
+    document.getElementById('prendre').onclick = function(){ quand.value = fmtDT(s); box.innerHTML = 'Créneau conseillé réservé : <b style="text-transform:capitalize">' + fmtFR(s) + '</b>'; };
+  }
+  sel.addEventListener('change', conseil);
+  conseil();
 })();
 </script>`;
   return layout(p ? "Modifier la publication" : "Programmer une publication", corps, { nav: ADMIN_NAV, logout: true });
