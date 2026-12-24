@@ -529,7 +529,7 @@ h2 { font-size: clamp(1.7rem, 3.4vw, 2.5rem); line-height: 1.18; }
 
 /* Etapes : numerotation champagne */
 .step { border-top: 1px solid var(--line); padding-top: 1.4rem; }
-.step::before { color: var(--gold); }
+.step::before { color: #fff; }
 
 /* Hero : puce plus chic, boutons assortis */
 .chip { background: rgba(20,16,10,.55); border: 1px solid rgba(255,255,255,.35); border-radius: 3px; text-transform: uppercase; letter-spacing: .16em; font-size: .64rem; font-weight: 600; backdrop-filter: blur(6px); }

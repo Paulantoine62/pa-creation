@@ -77,7 +77,8 @@
       var f = figures[current];
       img.src = f.getAttribute("data-full");
       img.alt = f.querySelector("img").alt;
-      cap.textContent = img.alt;
+      cap.textContent = ""; // pas de legende affichee sur les photos
+      cap.style.display = "none";
     }
     function open(i) { show(i); box.classList.add("open"); document.body.style.overflow = "hidden"; }
     function close() { box.classList.remove("open"); document.body.style.overflow = ""; }
