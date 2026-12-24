@@ -225,6 +225,8 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN facture_demandee TEXT`).run(); } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, photo_id INTEGER NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (user_id, photo_id))`).run(); } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS photo_cats (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, name))`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN album TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS stats_day (d TEXT PRIMARY KEY, hits INTEGER DEFAULT 0)`).run(); } catch { }
   try {
     const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
     for (const row of noTok.results) await env.DB.prepare(`UPDATE quotes SET token=? WHERE id=?`).bind(rnd(12), row.id).run();
@@ -302,7 +304,9 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 .brand img{width:36px;height:36px;border-radius:50%}
 .brand-sub{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;font-size:.72rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);border-left:1px solid var(--line);padding-left:.7rem;margin-left:.15rem}
 @media (max-width:520px){.brand-sub{display:none}}
-.headright{display:inline-flex;gap:.7rem;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.headright{display:inline-flex;gap:.7rem;align-items:center;flex-wrap:nowrap;justify-content:flex-end}
+header.top .headright .btn.small{padding:.4rem .62rem;font-size:.76rem;white-space:nowrap}
+@media (max-width:1180px){header.top .headright{gap:.4rem}header.top .headright .btn.small{padding:.34rem .5rem;font-size:.7rem}}
 .mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
 .mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
 .mnav-drop{display:none}
@@ -1122,6 +1126,16 @@ async function adminHome() {
   const events = await DB.prepare(`SELECT * FROM events ORDER BY active DESC, wedding_date DESC, id DESC`).all();
   const nDemandes = (await DB.prepare(`SELECT COUNT(*) n FROM leads WHERE status IN ('nouveau','rappel')`).first()).n;
   const attenteFact = events.results.filter(e => e.facture_demandee);
+  /* pilotage : devis, signatures, avis, trafic site */
+  const nDevisEnvoyes = (await DB.prepare(`SELECT COUNT(*) n FROM quotes WHERE status='envoyé' AND signed_at IS NULL`).first()).n;
+  const nDevisAcceptes = (await DB.prepare(`SELECT COUNT(*) n FROM quotes WHERE status='accepté' AND signed_at IS NULL`).first()).n;
+  const nContratsSigner = (await DB.prepare(`SELECT COUNT(*) n FROM contracts WHERE signed_at IS NULL`).first()).n;
+  const derniersDevis = (await DB.prepare(`SELECT id, client_name, client_email, total, status, created FROM quotes ORDER BY id DESC LIMIT 5`).all()).results;
+  const derniersAvis = (await DB.prepare(`SELECT r.stars, r.text, r.created, e.couple, u.email FROM reviews r LEFT JOIN events e ON e.id=r.event_id LEFT JOIN users u ON u.id=r.user_id ORDER BY r.id DESC LIMIT 5`).all()).results;
+  const stats = (await DB.prepare(`SELECT d, hits FROM stats_day ORDER BY d DESC LIMIT 31`).all()).results;
+  const iso = (dd) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() - dd * 86400000));
+  const hit = (dd) => (stats.find(s2 => s2.d === dd) || { hits: 0 }).hits;
+  const visitsJour = hit(iso(0)), visits7 = stats.filter(s2 => s2.d >= iso(6)).reduce((a, s2) => a + s2.hits, 0), visits30 = stats.reduce((a, s2) => a + s2.hits, 0);
   const cards = events.results.map(e => `
     <div class="card">
       <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
@@ -1139,6 +1153,27 @@ async function adminHome() {
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
   ${nDemandes ? `<div class="card" style="border-left:4px solid var(--acc);display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><b>${nDemandes} demande${nDemandes > 1 ? "s" : ""} de devis à traiter</b><span class="muted">reçues via le formulaire du site</span><a class="btn small" style="margin-left:auto" href="/admin/demandes">Ouvrir les demandes</a></div>` : ""}
   ${attenteFact.length ? `<div class="card" style="border-left:4px solid #b3402e;display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><b>${attenteFact.length} dossier${attenteFact.length > 1 ? "s" : ""} attendent une facture</b><span class="muted">le client a demandé « création de la facture »</span>${attenteFact.map(e => ` <a class="btn small" href="/admin/event/${e.id}">${esc(e.couple)}</a>`).join("")}</div>` : ""}
+  <div class="card">
+    <h3>Pilotage — votre activité en un coup d'œil</h3>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin:.6rem 0 .9rem">
+      <a href="/admin/demandes" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${nDemandes ? "var(--acc2)" : "var(--ink)"}">${nDemandes}</div><span class="muted">demandes du site à traiter</span></a>
+      <a href="/admin/devis" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${nDevisEnvoyes ? "var(--acc2)" : "var(--ink)"}">${nDevisEnvoyes}</div><span class="muted">devis envoyés, sans réponse</span></a>
+      <a href="/admin/devis" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${nDevisAcceptes ? "var(--acc2)" : "var(--ink)"}">${nDevisAcceptes}</div><span class="muted">devis acceptés, contrat à signer</span></a>
+      <a href="/admin/devis" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${nContratsSigner ? "var(--acc2)" : "var(--ink)"}">${nContratsSigner}</div><span class="muted">contrats en attente de signature</span></a>
+      <div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.7rem;font-weight:800;color:var(--ink)">${visitsJour}</div><span class="muted">visites du site aujourd'hui</span></div>
+      <div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.7rem;font-weight:800;color:var(--ink)">${visits7}</div><span class="muted">visites 7 jours</span><div class="muted" style="font-size:.78rem">${visits30} sur 30 jours</div></div>
+    </div>
+    ${(derniersDevis.length || derniersAvis.length) ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem">
+      <div>
+        <b style="font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">Derniers devis</b>
+        ${derniersDevis.length ? `<table style="margin-top:.4rem">${derniersDevis.map(q => `<tr><td><a href="/admin/devis/${q.id}/edit"><b>${esc(q.client_name || q.client_email || "—")}</b></a><br><span class="muted" style="font-size:.78rem">${esc((q.created || "").slice(0, 10))} · ${money(q.total || 0)}</span></td><td style="text-align:right">${pillStatus(q.status)}</td></tr>`).join("")}</table>` : `<p class="muted">Aucun devis pour l'instant.</p>`}
+      </div>
+      <div>
+        <b style="font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">Retours clients</b>
+        ${derniersAvis.length ? derniersAvis.map(a => `<div style="border-left:3px solid var(--acc);padding:.35rem .7rem;margin:.5rem 0"><b>${"★".repeat(Math.max(0, Math.min(5, +a.stars || 0)))}</b> <span class="muted" style="font-size:.8rem">${esc(a.couple || a.email || "")}</span><div class="muted" style="font-size:.85rem">« ${esc(String(a.text || "").slice(0, 110))}${String(a.text || "").length > 110 ? "…" : ""} »</div></div>`).join("") : `<p class="muted">Les avis déposés par vos clients apparaîtront ici.</p>`}
+      </div>
+    </div>` : ""}
+  </div>
   <div class="card">
     <h3>Nouvel événement</h3>
     <form method="post" action="/admin/event/new">
@@ -1473,7 +1508,8 @@ async function adminSite(msg) {
   const newsRow = await DB.prepare(`SELECT v FROM site_kv WHERE k='news'`).first();
   let news = { fr: "", en: "" };
   try { news = Object.assign(news, JSON.parse(newsRow.v || "{}")); } catch { }
-  const sps = await DB.prepare(`SELECT id, caption, created FROM site_photos ORDER BY id DESC LIMIT 30`).all().then(r => r.results);
+  const sps = await DB.prepare(`SELECT id, caption, album, created FROM site_photos ORDER BY id DESC LIMIT 60`).all().then(r => r.results);
+  const albums = [...new Set(sps.map(p => p.album).filter(Boolean))];
   return layout("Site — éditeur", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <p><a href="/admin">← Tableau de bord</a></p>
@@ -1488,23 +1524,29 @@ async function adminSite(msg) {
     </form>
   </div>
   <div class="card">
-    <h3>Photos du fil défilant du site</h3>
-    <p class="muted" style="margin-top:0">Ajoute ici les photos que tu postes sur Instagram (mêmes fichiers) : elles apparaissent aussitôt dans la bande qui défile sur l'accueil du site, en plus des photos de départ. Les plus récentes en premier.</p>
+    <h3>Portfolio — tes séances et prestations sur le site</h3>
+    <p class="muted" style="margin-top:0">Donne un nom (ex : « Mariage au château de Tilques »), ajoute la photo : elle part aussitôt dans le fil défilant de l'accueil et sur toutes les pages du site qui affichent des photos. Ajoute tes photos une par une ou d'un coup — les plus récentes en premier.</p>
     <form id="spform" enctype="multipart/form-data" style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:flex-end">
-      <div style="flex:1;min-width:200px"><label>Photo (JPEG/WebP, 4 Mo max)</label><input id="spfile" type="file" accept="image/*"></div>
-      <div style="flex:1;min-width:160px"><label>Légende (facultative)</label><input id="spcap" maxlength="80" placeholder="Mariage au Château de Tilques"></div>
-      <div><button type="button" class="btn" id="spbtn">Ajouter au site</button></div>
+      <div style="flex:1;min-width:200px"><label>Photo (JPEG/WebP, 4 Mo max)</label><input id="spfile" type="file" accept="image/*" multiple></div>
+      <div style="flex:1;min-width:200px"><label>Nom de la séance / prestation</label><input id="spalb" maxlength="80" list="alblist" placeholder="Mariage au château de Tilques"><datalist id="alblist">${albums.map(a => `<option value="${esc(a)}"></option>`).join("")}</datalist></div>
+      <div style="flex:1;min-width:150px"><label>Légende (facultative)</label><input id="spcap" maxlength="80" placeholder="ex : sortie de mairie"></div>
+      <div><button type="button" class="btn" id="spbtn">Publier sur le site</button></div>
     </form>
-    ${sps.length ? `<table style="margin-top:1rem"><tr><th>Photo</th><th>Légende</th><th>Ajoutée le</th><th></th></tr>${sps.map(p => `<tr><td><a href="/site-photo/${p.id}" target="_blank" rel="noopener">voir</a></td><td>${esc(p.caption || "—")}</td><td>${esc((p.created || "").slice(0, 16))}</td><td style="text-align:right"><form method="post" action="/admin/site/photos/${p.id}/delete" style="display:inline" onsubmit="return confirm('Retirer cette photo du site ?')"><button class="btn danger small">Retirer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucune photo ajoutée pour l'instant — le site garde sa sélection d'origine.</p>`}
+    ${sps.length ? `<table style="margin-top:1rem"><tr><th>Photo</th><th>Séance / prestation</th><th>Légende</th><th>Ajoutée le</th><th></th></tr>${sps.map(p => `<tr><td><a href="/site-photo/${p.id}" target="_blank" rel="noopener">voir</a></td><td><b>${esc(p.album || "—")}</b></td><td>${esc(p.caption || "—")}</td><td>${esc((p.created || "").slice(0, 16))}</td><td style="text-align:right"><form method="post" action="/admin/site/photos/${p.id}/delete" style="display:inline" onsubmit="return confirm('Retirer cette photo du site ?')"><button class="btn danger small">Retirer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucune photo de portfolio pour l'instant — le site garde sa sélection d'origine.</p>`}
   </div>
   <p class="muted">Import automatique depuis Instagram : possible dès que ton compte Instagram sera relié à un compte professionnel Meta — on le configurera ensemble quand tu voudras. En attendant, cet onglet fait le travail en 30 secondes par photo.</p>
 </div>
 <script>
 document.getElementById('spbtn').onclick=async()=>{
-  const f=document.getElementById('spfile');if(!f.files.length){toast('Choisis d\\'abord une photo');return}
-  const fd=new FormData();fd.append('file',f.files[0]);fd.append('caption',document.getElementById('spcap').value||'');
-  const r=await fetch('/admin/site/photos/add',{method:'POST',body:fd});
-  toast(await r.text());if(r.ok)setTimeout(()=>location.reload(),900);
+  const f=document.getElementById('spfile');if(!f.files.length){toast('Choisis d\\'abord une ou plusieurs photos');return}
+  const alb=document.getElementById('spalb').value||'';const cap=document.getElementById('spcap').value||'';
+  let ok=0;
+  for(let i=0;i<f.files.length;i++){
+    const fd=new FormData();fd.append('file',f.files[i]);fd.append('caption',cap);fd.append('album',alb);
+    const r=await fetch('/admin/site/photos/add',{method:'POST',body:fd});
+    if(r.ok)ok++;else{toast(await r.text());break}
+  }
+  if(ok){toast(ok+' photo(s) publiée(s) sur le site — le fil défilant est à jour');setTimeout(()=>location.reload(),1000);}
 };
 </script>`, { nav: ADMIN_NAV, logout: true });
 }
@@ -1812,8 +1854,8 @@ async function adminEvent(id, q) {
       <div class="row">
         <div><label>1 — Que veux-tu envoyer ?</label>
           <select name="kind" id="upkind">
-            <option value="preview">Des APERÇUS — fichiers légers affichés dans la galerie (WebP/JPEG ≈ 200-400 Ko conseillés)</option>
-            <option value="original">Des ORIGINAUX — fichiers complets téléchargeables par les clients</option>
+            <option value="original" selected>Des ORIGINAUX — fichiers complets en qualité maximale (par défaut : vos clients cherchent la qualité)</option>
+            <option value="preview">Des APERÇUS — fichiers légers pour une pré-sélection avant retouches (WebP/JPEG ≈ 200-400 Ko)</option>
           </select></div>
         <div><label>2 — Sélectionne les photos (PC ou téléphone)</label>
           <input id="upfiles" type="file" name="files" multiple accept="image/*" style="display:none">
@@ -2405,9 +2447,17 @@ export default {
       /* ---------- Contenu public lu par le site vitrine (pacreation.fr) ---------- */
       m = path.match(/^\/site\/photos\.json$/);
       if (m) {
-        const rows = await DB.prepare(`SELECT id, caption FROM site_photos ORDER BY id DESC LIMIT 18`).all().then(r => r.results);
-        return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || "" })) }),
+        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos ORDER BY id DESC LIMIT 18`).all().then(r => r.results);
+        return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || (r.album || "") })) }),
           { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
+      }
+      if (path === "/visit.gif") {
+        try {
+          const aj = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+          await DB.prepare(`INSERT INTO stats_day (d, hits) VALUES (?, 1) ON CONFLICT(d) DO UPDATE SET hits = hits + 1`).bind(aj).run();
+        } catch { }
+        const gif = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), c => c.charCodeAt(0));
+        return new Response(gif, { headers: { "Content-Type": "image/gif", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
       }
       m = path.match(/^\/site\/news\.json$/);
       if (m) {
@@ -2759,6 +2809,7 @@ export default {
         if (path === "/admin/site/photos/add" && isPost) {
           const fd = await req.formData();
           const file = fd.get("file"); const caption = String(fd.get("caption") || "").slice(0, 80);
+          const album = String(fd.get("album") || "").trim().replace(/\s+/g, " ").slice(0, 80);
           if (!file || !file.size) return new Response("Aucun fichier", { status: 400 });
           if (file.size > 5 * 1024 * 1024) return new Response("Photo trop volumineuse (5 Mo max)", { status: 400 });
           const ctype = String(file.type || "");
@@ -2766,7 +2817,7 @@ export default {
           const safe = (String(file.name || "photo").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 40) || "photo");
           const key = `site/photos/${rnd(8)}-${safe}`;
           await BUCKET.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: ctype, cacheControl: "public, max-age=31536000" } });
-          await DB.prepare(`INSERT INTO site_photos (key, caption) VALUES (?,?)`).bind(key, caption || null).run();
+          await DB.prepare(`INSERT INTO site_photos (key, caption, album) VALUES (?,?,?)`).bind(key, caption || null, album || null).run();
           return new Response("Photo ajoutée au site");
         }
         m = path.match(/^\/admin\/site\/photos\/(\d+)\/delete$/);

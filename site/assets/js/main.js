@@ -247,3 +247,15 @@
   if (document.readyState === "complete") setTimeout(done, 350);
   else window.addEventListener("load", function () { setTimeout(done, 300); });
 })();
+
+/* ---------- Compteur de frequentation : une petite image invisible vers l'application
+   P.A. Galerie. Aucune donnee personnelle : juste la page vue, une fois par affichage. ---------- */
+(function () {
+  try {
+    var api = "https://galerie." + "pa" + "creation" + ".fr";
+    var px = document.createElement("img");
+    px.src = api + "/visit.gif?p=" + encodeURIComponent(location.pathname);
+    px.alt = ""; px.width = 1; px.height = 1; px.loading = "lazy"; px.style.cssText = "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none";
+    (document.body || document.documentElement).appendChild(px);
+  } catch (e) { /* silencieux */ }
+})();
