@@ -260,3 +260,22 @@
     (document.body || document.documentElement).appendChild(px);
   } catch (e) { /* silencieux */ }
 })();
+
+/* ---------- Pas de bulle du navigateur sur les photos : le texte alternatif reste
+   dans la page (Google, lecteurs d'ecran) mais ne s'affiche plus au survol. ---------- */
+(function () {
+  document.addEventListener("mouseover", function (e) {
+    var t = e.target;
+    if (t && t.tagName === "IMG" && t.getAttribute("alt")) {
+      t.setAttribute("data-alt-keep", t.getAttribute("alt"));
+      t.removeAttribute("alt");
+    }
+  });
+  document.addEventListener("mouseout", function (e) {
+    var t = e.target;
+    if (t && t.tagName === "IMG" && t.hasAttribute("data-alt-keep")) {
+      t.setAttribute("alt", t.getAttribute("data-alt-keep"));
+      t.removeAttribute("data-alt-keep");
+    }
+  });
+})();
