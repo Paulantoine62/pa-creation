@@ -1578,6 +1578,7 @@ async function adminReseaux(url) {
         <a class="btn ghost small" href="/admin/reseaux?mois=${moisCour}">aujourd'hui</a>
         <a class="btn ghost small" href="/admin/reseaux?mois=${moisSuiv}">→</a>
         <a class="btn small" href="/admin/reseaux/nouveau">Programmer une publication</a>
+        <a class="btn ghost small" href="/admin/reseaux/brancher">Comptes</a>
       </div>
     </div>
     ${reseauxCalendrier(y, mo, parJour)}
@@ -1699,17 +1700,23 @@ async function adminReseauForm(q) {
 </script>`;
   return layout(p ? "Modifier la publication" : "Programmer une publication", corps, { nav: ADMIN_NAV, logout: true });
 }
-async function adminReseauDetail(id) {
+async function adminReseauDetail(id, url) {
   const p = await DB.prepare(`SELECT * FROM social_posts WHERE id=?`).bind(id).first();
   if (!p) return redirect("/admin/reseaux");
   const ids = String(p.photos || "").split(",").filter(s => /^\d+$/.test(s));
   const texte = [p.caption || "", "", p.hashtags || ""].join("\n").trim();
+  const conf = metaConf();
+  const mta = await metaComptes();
+  const errQ = url && url.searchParams.get("err");
+  const sentQ = url && url.searchParams.get("sent");
+  const msg = errQ ? `<div class="card" style="border-left:4px solid #b3402e;margin-bottom:.8rem">` + errQ + `</div>` : sentQ ? `<div class="card" style="border-left:4px solid #1d6b34;margin-bottom:.8rem">Publication envoyée avec succès.</div>` : "";
+  const boutonEnvoi = (conf.id && (mta.ig_id || mta.page_id) && p.statut !== "publie") ? `<form method="post" action="/admin/reseaux/${p.id}/envoyer" style="display:inline"><button class="btn small">Publier maintenant</button></form>` : "";
   const statutPill = p.statut === "publie"
     ? `<span class="pill ok">publiée</span> le ${esc(String(p.published_at || "").slice(0, 16))}`
     : p.statut === "brouillon" ? `<span class="pill">brouillon</span>`
     : `<span class="pill">programmée</span> le ${esc(String(p.planned_at || "").replace("T", " ").slice(0, 16))}`;
   const corps = `
-<a class="btn ghost small" href="/admin/reseaux">← Calendrier</a>
+<a class="btn ghost small" href="/admin/reseaux">← Calendrier</a>${msg}
 <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start;margin-top:.8rem">
 <div class="card" style="flex:1 1 420px;min-width:300px">
   <h3 style="margin-top:0">${esc(RESEAUX[p.reseau] || p.reseau)}</h3>
@@ -1718,6 +1725,7 @@ async function adminReseauDetail(id) {
   <textarea id="textepub" rows="9" style="width:100%">${esc(texte)}</textarea>
   <p style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem">
     <button class="btn small" id="copier">Copier le texte</button>
+    ${boutonEnvoi}
     ${p.statut !== "publie" ? `<form method="post" action="/admin/reseaux/${p.id}/publie" style="display:inline"><button class="btn small">Marquer comme publiée</button></form>` : ""}
     <a class="btn ghost small" href="/admin/reseaux/nouveau?id=${p.id}">Modifier</a>
     <form method="post" action="/admin/reseaux/${p.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer cette publication ?')"><button class="btn small danger">Supprimer</button></form>
@@ -1741,6 +1749,99 @@ document.getElementById('copier').addEventListener('click', function(){
 });
 </script>`;
   return layout("Publication", corps, { nav: ADMIN_NAV, logout: true });
+}
+
+/* ----- Branchement Meta (Instagram / Facebook) ----- */
+const META_API = "https://graph.facebook.com/v21.0";
+const META_SCOPES = "pages_show_list,pages_manage_posts,pages_read_engagement,instagram_basic,instagram_content_publish,business_management";
+async function metaComptes() {
+  const row = await DB.prepare(`SELECT v FROM site_kv WHERE k='meta'`).first();
+  try { return JSON.parse((row && row.v) || "{}"); } catch { return {}; }
+}
+function metaConf() { return { id: (ENV && ENV.META_APP_ID) || "", sec: (ENV && ENV.META_APP_SECRET) || "" }; }
+async function adminMetaBrancher(url) {
+  const conf = metaConf();
+  const cb = url.origin + "/admin/reseaux/oauth/callback";
+  const m = await metaComptes();
+  let corps;
+  if (m.ig_id || m.page_id) {
+    corps = `<div class="card" style="max-width:640px"><h3 style="margin-top:0">Comptes branchés</h3>
+<p>${m.page_name ? `<b>Facebook&nbsp;:</b> ${esc(m.page_name)}<br>` : ""}${m.ig_id ? `<b>Instagram&nbsp;:</b> @${esc(m.ig_username || m.ig_id)}` : `<b>Instagram&nbsp;:</b> aucun compte professionnel détecté sur cette Page — relie ton compte Instagram à la Page dans Instagram (Paramètres > Accounts centrés) puis re-connexionne.`}</p>
+<p class="muted">Tu peux révoquer cet accès à tout moment, soit ici, soit dans Facebook &gt; Paramètres &gt; Applications et sites web.</p>
+<form method="post" action="/admin/reseaux/debrancher" onsubmit="return confirm('Débrancher ces comptes ?')"><button class="btn ghost small">Débrancher</button></form></div>`;
+  } else if (!conf.id || !conf.sec) {
+    corps = `<div class="card" style="max-width:640px"><h3 style="margin-top:0">Le branchement n'est pas encore armé</h3>
+<p>Pour publier automatiquement, Meta exige une petite « application » gratuite à ton nom (5 minutes, tout se passe sur les pages officielles de Facebook). Donne-moi ensuite ses deux identifiants (App ID et App secret) et cette page affichera le bouton officiel de connexion.</p>
+<p>À déclarer dans l'application comme adresse de redirection&nbsp;:<br><code style="font-size:.85rem">${esc(cb)}</code></p></div>`;
+  } else {
+    const lien = `${META_API.replace("graph", "www")}/dialog/oauth?client_id=${encodeURIComponent(conf.id)}&redirect_uri=${encodeURIComponent(cb)}&scope=${encodeURIComponent(META_SCOPES)}&state=pa`;
+    corps = `<div class="card" style="max-width:640px"><h3 style="margin-top:0">Connecter Instagram et Facebook</h3>
+<p>Le bouton ouvre la fenêtre officielle de Facebook&nbsp;: tu te connectes chez eux, jamais ici. Tu verras la liste des autorisations demandées (publier sur ta Page et ton compte Instagram professionnel). Le jeton obtenu reste dans ta console et tu peux le révoquer quand tu veux.</p>
+<p><a class="btn" href="${lien}">Connexion à Facebook</a></p></div>`;
+  }
+  return layout("Brancher les réseaux", corps, { nav: ADMIN_NAV, logout: true });
+}
+async function metaCallback(url) {
+  const conf = metaConf();
+  const cb = url.origin + "/admin/reseaux/oauth/callback";
+  const code = url.searchParams.get("code");
+  if (!code || !conf.id || !conf.sec) return redirect("/admin/reseaux/brancher");
+  const j = await fetch(`${META_API}/oauth/access_token?client_id=${encodeURIComponent(conf.id)}&client_secret=${encodeURIComponent(conf.sec)}&redirect_uri=${encodeURIComponent(cb)}&code=${encodeURIComponent(code)}`).then(r => r.json());
+  if (!j.access_token) return html(layout("Branchement", `<div class="card" style="max-width:640px">Facebook a refusé&nbsp;: ${esc(JSON.stringify(j).slice(0, 300))}<p><a class="btn small" href="/admin/reseaux/brancher">Recommencer</a></p></div>`, { nav: ADMIN_NAV, logout: true }));
+  const long = await fetch(`${META_API}/oauth/access_token?grant_type=fb_exchange_token&client_id=${encodeURIComponent(conf.id)}&client_secret=${encodeURIComponent(conf.sec)}&fb_exchange_token=${encodeURIComponent(j.access_token)}`).then(r => r.json());
+  const token = long.access_token || j.access_token;
+  const accounts = await fetch(`${META_API}/me/accounts?access_token=${encodeURIComponent(token)}`).then(r => r.json());
+  const page = (accounts.data || [])[0] || null;
+  const meta = { token, page_id: page ? String(page.id) : "", page_name: page ? page.name : "", page_token: page ? page.access_token : "" };
+  if (meta.page_id) {
+    const ig = await fetch(`${META_API}/${meta.page_id}?fields=instagram_business_account%7Bid,username%7D&access_token=${encodeURIComponent(meta.page_token || token)}`).then(r => r.json());
+    if (ig.instagram_business_account) {
+      meta.ig_id = String(ig.instagram_business_account.id);
+      meta.ig_username = ig.instagram_business_account.username || "";
+    }
+  }
+  await DB.prepare(`INSERT INTO site_kv (k, v) VALUES ('meta', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(JSON.stringify(meta)).run();
+  return redirect("/admin/reseaux/brancher");
+}
+async function metaEnvoyer(p, origin) {
+  const m = await metaComptes();
+  const ids = String(p.photos || "").split(",").filter(s => /^\d+$/.test(s));
+  if (!ids.length) return "Aucune photo sur cette publication.";
+  const texte = [p.caption || "", "", p.hashtags || ""].join("\n").trim();
+  const erreurs = [];
+  if (["instagram", "deux"].includes(p.reseau)) {
+    if (!m.ig_id) erreurs.push("Instagram n'est pas branché (ou pas de compte pro sur la Page).");
+    else try {
+      const lien = i => encodeURIComponent(origin + "/site-photo/" + i);
+      let fin;
+      if (ids.length === 1) {
+        const cont = await fetch(`${META_API}/${m.ig_id}/media?image_url=${lien(ids[0])}&caption=${encodeURIComponent(texte)}&access_token=${m.token}`).then(r => r.json());
+        if (!cont.id) throw new Error(JSON.stringify(cont).slice(0, 200));
+        fin = await fetch(`${META_API}/${m.ig_id}/media_publish?creation_id=${cont.id}&access_token=${m.token}`).then(r => r.json());
+      } else {
+        const enfants = [];
+        for (const i of ids) {
+          const c = await fetch(`${META_API}/${m.ig_id}/media?image_url=${lien(i)}&is_carousel_item=true&access_token=${m.token}`).then(r => r.json());
+          if (!c.id) throw new Error(JSON.stringify(c).slice(0, 200));
+          enfants.push(c.id);
+        }
+        const cont = await fetch(`${META_API}/${m.ig_id}/media?media_type=CAROUSEL&children=${enfants.join(",")}&caption=${encodeURIComponent(texte)}&access_token=${m.token}`).then(r => r.json());
+        if (!cont.id) throw new Error(JSON.stringify(cont).slice(0, 200));
+        fin = await fetch(`${META_API}/${m.ig_id}/media_publish?creation_id=${cont.id}&access_token=${m.token}`).then(r => r.json());
+      }
+      if (!fin.id) erreurs.push("Instagram&nbsp;: " + JSON.stringify(fin).slice(0, 160));
+    } catch (e) { erreurs.push("Instagram&nbsp;: " + String(e.message || e).slice(0, 160)); }
+  }
+  if (["facebook", "deux"].includes(p.reseau)) {
+    if (!m.page_id || !m.page_token) erreurs.push("La Page Facebook n'est pas branchée.");
+    else try {
+      for (let n = 0; n < Math.min(ids.length, 4); n++) {
+        const r = await fetch(`${META_API}/${m.page_id}/photos?url=${encodeURIComponent(origin + "/site-photo/" + ids[n])}&access_token=${m.page_token}${n === 0 ? "&caption=" + encodeURIComponent(texte) : ""}`).then(x => x.json());
+        if (!r.id && !r.post_id) { erreurs.push("Facebook&nbsp;: " + JSON.stringify(r).slice(0, 160)); break; }
+      }
+    } catch (e) { erreurs.push("Facebook&nbsp;: " + String(e.message || e).slice(0, 120)); }
+  }
+  return erreurs.join(" — ");
 }
 
 /* ================= Devis & Factures (admin) ================= */
@@ -3020,6 +3121,18 @@ export default {
         if (m && isPost) { await DB.prepare(`DELETE FROM social_posts WHERE id=?`).bind(+m[1]).run(); return redirect("/admin/reseaux"); }
         m = path.match(/^\/admin\/reseaux\/(\d+)$/);
         if (m && !isPost) return html(await adminReseauDetail(+m[1]));
+        if (path === "/admin/reseaux/brancher") return html(await adminMetaBrancher(url));
+        if (path === "/admin/reseaux/oauth/callback") return await metaCallback(url);
+        if (path === "/admin/reseaux/debrancher" && isPost) { await DB.prepare(`DELETE FROM site_kv WHERE k='meta'`).run(); return redirect("/admin/reseaux/brancher"); }
+        m = path.match(/^\/admin\/reseaux\/(\d+)\/envoyer$/);
+        if (m && isPost) {
+          const pub = await DB.prepare(`SELECT * FROM social_posts WHERE id=?`).bind(+m[1]).first();
+          if (!pub) return redirect("/admin/reseaux");
+          const err = await metaEnvoyer(pub, url.origin);
+          if (err) return redirect("/admin/reseaux/" + pub.id + "?err=" + encodeURIComponent(err.slice(0, 160)));
+          await DB.prepare(`UPDATE social_posts SET statut='publie', published_at=datetime('now') WHERE id=?`).bind(pub.id).run();
+          return redirect("/admin/reseaux/" + pub.id + "?sent=1");
+        }
         if (path === "/admin/site/selection") return html(await adminSelection(new URL(req.url).searchParams));
         m = path.match(/^\/admin\/site\/photos\/(\d+)\/visible$/);
         if (m && isPost) {
