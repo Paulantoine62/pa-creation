@@ -103,6 +103,7 @@ a { color: var(--accent-dark); }
 .nav a:not(.btn) {
   text-decoration: none; color: var(--ink); font-size: .95rem; font-weight: 500;
   letter-spacing: .02em; padding: .35rem 0; border-bottom: 2px solid transparent;
+  white-space: nowrap; flex: 0 0 auto;
 }
 .nav a:not(.btn):hover { border-color: var(--accent); }
 .nav a[aria-current="page"] { border-color: var(--accent); }
