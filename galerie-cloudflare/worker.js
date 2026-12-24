@@ -457,7 +457,7 @@ html,body{max-width:100%;overflow-x:hidden}
 .cover-hero{position:relative;border-radius:var(--r);overflow:hidden;margin-bottom:1.2rem;box-shadow:var(--sh)}
 .cover-hero img{width:100%;max-height:340px;object-fit:cover;display:block}
 .cover-hero .legende{position:absolute;left:0;right:0;bottom:0;padding:2.2rem 1.3rem .9rem;background:linear-gradient(transparent,rgba(20,16,12,.82));color:#fff;font-family:Georgia,serif;font-size:1.55rem;letter-spacing:.02em}
-.cover-hero--plain{min-height:210px;display:flex;align-items:flex-end;background:#201b16 url("${SITE_HOME}assets/img/hero.webp") center/cover}
+.cover-hero--plain{min-height:210px;display:flex;align-items:flex-end;background:#201b16 url("https://galerie.pacreation.fr/site-photo/450") center/cover}
 .cover-hero--plain .legende{position:static;width:100%}
 .covergrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:.5rem;max-height:280px;overflow:auto;padding:.2rem}
 .covergrid form{margin:0}
@@ -489,7 +489,7 @@ table{width:100%;border-collapse:collapse;font-size:.92rem}
 td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 .muted{color:var(--muted);font-size:.9rem}
 .center{text-align:center}
-.hero-login{min-height:72vh;display:flex;align-items:center;background:#201b16 url("https://www.pacreation.fr/assets/img/hero.webp") center/cover;position:relative}
+.hero-login{min-height:72vh;display:flex;align-items:center;background:#201b16 url("https://galerie.pacreation.fr/site-photo/450") center/cover;position:relative}
 .hero-login::after{content:"";position:absolute;inset:0;background:rgba(20,15,10,.55)}
 .hero-login .card{position:relative;z-index:1;max-width:420px;margin:2rem auto}
 .hero-login h1{color:var(--ink)}

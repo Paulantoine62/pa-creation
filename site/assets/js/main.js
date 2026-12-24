@@ -330,3 +330,17 @@
     }
   }).catch(function () { /* hors ligne : rien a afficher */ });
 })();
+
+/* logo de chargement tant que la photo de couverture n'est pas la */
+(function(){
+  document.querySelectorAll(".hero").forEach(function(h){
+    var img = h.querySelector("img.hero__img");
+    if (!img) return;
+    h.classList.add("chargement");
+    function ok(){ h.classList.add("charge"); }
+    if (img.complete && img.naturalWidth > 0) { ok(); return; }
+    img.addEventListener("load", ok);
+    img.addEventListener("error", function(){ h.classList.remove("chargement"); });
+    setTimeout(function(){ if (img.complete) ok(); }, 6000);
+  });
+})();
