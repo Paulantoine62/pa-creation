@@ -292,18 +292,40 @@
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
   fetch(api + "/site/portfolio.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
     if (!j || !j.photos || !j.photos.length) return;
+    function fig(p) {
+      var a = p.a || alt0;
+      return '<figure data-full="' + p.u + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Création" loading="lazy" decoding="async"></figure>';
+    }
     if (gal) {
-      gal.innerHTML = j.photos.map(function (p) {
-        var a = p.a || alt0;
-        return '<figure data-full="' + p.u + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Creation" loading="lazy" decoding="async"></figure>';
-      }).join("");
+      /* vagues de 60 photos : trop d'images d'un coup font planter le chargement sur telephone */
+      var i = 0, WAVE = 60;
+      var btn = document.createElement("p");
+      btn.className = "center";
+      btn.style.marginTop = "1.4rem";
+      gal.parentNode.insertBefore(btn, gal.nextSibling);
+      function wave() {
+        var slice = j.photos.slice(i, i + WAVE);
+        i += WAVE;
+        gal.insertAdjacentHTML("beforeend", slice.map(fig).join(""));
+        if (i < j.photos.length) {
+          btn.innerHTML = '<button type="button" class="btn btn--ghost" style="padding:.8rem 1.6rem">Voir plus de photos</button>';
+          btn.firstChild.addEventListener("click", function () {
+            btn.firstChild.disabled = true;
+            btn.firstChild.textContent = "Chargement…";
+            setTimeout(wave, 30);
+          });
+        } else {
+          btn.innerHTML = "";
+        }
+      }
+      wave();
     }
     var grid = document.querySelector(".photo-grid[data-from]");
     if (grid) {
       var link = grid.getAttribute("data-link") || "realisations.html";
       grid.innerHTML = j.photos.slice(0, 8).map(function (p) {
         var a = p.a || alt0;
-        return '<a href="' + link + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Creation" loading="lazy" decoding="async"></a>';
+        return '<a href="' + link + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Création" loading="lazy" decoding="async"></a>';
       }).join("");
     }
   }).catch(function () { /* hors ligne : rien a afficher */ });

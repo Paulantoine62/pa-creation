@@ -251,6 +251,9 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS photo_cats (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, name))`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN album TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN acompte REAL DEFAULT 0`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN visible INTEGER DEFAULT 1`).run(); } catch { }
+  try { await env.DB.prepare(`UPDATE site_photos SET album = replace(album, char(157), char(45)) WHERE album LIKE '%' || char(157) || '%'`).run(); } catch { }
+  try { await env.DB.prepare(`UPDATE agenda SET notes = replace(notes, char(157), char(45)) WHERE notes LIKE '%' || char(157) || '%'`).run(); } catch { }
   try {
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS agenda (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1300,6 +1303,51 @@ async function adminAccount(msg, uid) {
 </div>`, { nav: ADMIN_NAV, logout: true });
 }
 
+/* Tri des photos du site : une clique = afficher / masquer (rien n'est supprime) */
+async function adminSelection(q) {
+  const showHidden = q && q.get("masquees");
+  const sps = await DB.prepare(`SELECT id, album, caption, visible FROM site_photos ORDER BY id DESC LIMIT 600`).all().then(r => r.results);
+  const albums = [...new Set(sps.map(p => p.album).filter(Boolean))];
+  const nbVisible = sps.filter(p => p.visible !== 0).length;
+  const sel = q && q.get("a") ? q.get("a") : "";
+  const rows = sps.filter(p => (!sel || p.album === sel) && (showHidden || p.visible !== 0));
+  return layout("Sélection des photos du site", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:1200px">
+  <p><a href="/admin/site">← Onglet Site</a></p>
+  <div class="card" style="border-left:4px solid var(--acc2)">
+    <b>Tape une photo pour la retirer du site — retape pour la remettre</b>
+    <div class="muted">Les photos masquées restent enregistrées (rien n'est supprimé), elles n'apparaissent plus sur pacreation.fr. Garde uniquement les photos qui font vendre : émotions nettes, lumière soignée. Une photo un peu floue, une ambiance de soirée, un doublon : tape dessus. <b>${nbVisible} photo(s) visible(s) sur ${sps.length}</b>.</div>
+  </div>
+  <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:1rem 0">
+    <select id="fsel" style="width:auto;padding:.4rem">
+      <option value="">Toutes les séances</option>
+      ${albums.map(a => `<option ${a === sel ? "selected" : ""} value="${esc(a)}">${esc(a)}</option>`).join("")}
+    </select>
+    <a class="btn ghost small" href="/admin/site/selection${sel ? "?a=" + encodeURIComponent(sel) : ""}">${showHidden ? "Masquer les retirées" : "Voir les retirées"}</a>
+    <select id="fpage" style="display:none"></select>
+  </div>
+  <div id="selgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.5rem">
+    ${rows.map(p => `<button type="button" class="selcell" data-id="${p.id}" data-v="${p.visible === 0 ? 0 : 1}" style="position:relative;padding:0;border:0;cursor:pointer;background:none" title="${esc(p.album || "")}">
+      <img src="/site-photo/${p.id}" loading="lazy" alt="" style="width:100%;aspect-ratio:1;object-fit:cover;display:block;border-radius:10px;${p.visible === 0 ? "filter:grayscale(1) brightness(.55)" : ""}">
+      <span style="position:absolute;left:.3rem;bottom:.3rem;right:.3rem;font-size:.62rem;color:#fff;text-shadow:0 1px 3px #000;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.album || "")}</span>
+      ${p.visible === 0 ? `<span style="position:absolute;right:.3rem;top:.3rem;background:#b3402e;color:#fff;font-size:.6rem;font-weight:700;border-radius:999px;padding:.1rem .45rem">retirée</span>` : ""}
+    </button>`).join("")}
+  </div>
+  <p class="muted center" style="margin-top:1rem">${rows.length} photo(s) affichée(s) ici</p>
+</div>
+<script>
+document.getElementById('fsel').addEventListener('change',function(){location.href='/admin/site/selection?a='+encodeURIComponent(this.value)+(new URLSearchParams(location.search).get('masquees')?'&masquees=1':'');});
+document.querySelectorAll('.selcell').forEach(function(b){b.addEventListener('click',async function(){
+  var v=b.getAttribute('data-v')==='1'?0:1;
+  var r=await fetch('/admin/site/photos/'+b.getAttribute('data-id')+'/visible',{method:'POST',body:new URLSearchParams({visible:v})});
+  if(r.ok){b.setAttribute('data-v',v);var img=b.querySelector('img');var badge=b.querySelector('span:last-child');
+    img.style.filter=v?'':'grayscale(1) brightness(.55)';
+    if(v){if(badge&&badge.textContent==='retirée')badge.remove();}
+    else if(!badge||badge.textContent!=='retirée'){var s=document.createElement('span');s.style.cssText='position:absolute;right:.3rem;top:.3rem;background:#b3402e;color:#fff;font-size:.6rem;font-weight:700;border-radius:999px;padding:.1rem .45rem';s.textContent='retirée';b.appendChild(s);}
+  }});});
+</script>`, { nav: ADMIN_NAV, logout: true });
+}
+
 /* ================= Chiffre d'affaires, agenda des mariages, contacts (admin) ================= */
 /* regle de la maison : un mariage dont le devis est accepte/signe entre dans l'agenda ;
    s'il a un acompte encaisse, il est « valide » et compte dans le CA de SON annee. */
@@ -1715,6 +1763,7 @@ async function adminSite(msg) {
   return layout("Site — éditeur", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <p><a href="/admin">← Tableau de bord</a></p>
+  <p><a class="btn small" href="/admin/site/selection">Trier les photos affichées sur le site (un clic = retirer / remettre)</a></p>
   <div class="card">
     <h3>Bandeau d'actualité du site</h3>
     ${msg ? `<p style="color:var(--acc2);font-weight:700;margin-top:0">${esc(msg)}</p>` : ""}
@@ -2331,7 +2380,7 @@ export default {
               "",
               "A traiter ici : https://galerie." + "pa" + "creation" + ".fr/admin/demandes (demande #" + (ins.meta && ins.meta.last_row_id ? ins.meta.last_row_id : "?") + ")",
             ].join("\n");
-            await EMAIL.send(new Message("Nouvelle demande de devis — " + nom, "contact@" + "pa" + "creation" + ".fr", "contact." + "pa" + "creation" + "@gmail.com", lignes));
+            await EMAIL.send({ to: "contact." + "pa" + "creation" + "@gmail.com", from: "contact@" + "pa" + "creation" + ".fr", subject: "Nouvelle demande de devis — " + nom, text: lignes });
           }
         } catch { /* l'email ne doit jamais faire echouer l'enregistrement */ }
         return new Response(JSON.stringify({ ok: true }), { headers: CORSH });
@@ -2674,12 +2723,12 @@ export default {
       /* ---------- Contenu public lu par le site vitrine (pacreation.fr) ---------- */
       m = path.match(/^\/site\/photos\.json$/);
       if (m) {
-        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos ORDER BY RANDOM() LIMIT 18`).all().then(r => r.results);
+        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos WHERE visible=1 ORDER BY RANDOM() LIMIT 18`).all().then(r => r.results);
         return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || (r.album || "") })) }),
           { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
       }
       if (path === "/site/portfolio.json") {
-        const rows = await DB.prepare(`SELECT id, album FROM site_photos ORDER BY RANDOM()`).all().then(r => r.results);
+        const rows = await DB.prepare(`SELECT id, album FROM site_photos WHERE visible=1 ORDER BY RANDOM()`).all().then(r => r.results);
         return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), a: r.album || "" })) }),
           { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
       }
@@ -2713,6 +2762,23 @@ export default {
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
         if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/site/selection") return html(await adminSelection(new URL(req.url).searchParams));
+        m = path.match(/^\/admin\/site\/photos\/(\d+)\/visible$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE site_photos SET visible=? WHERE id=?`).bind(+f.visible ? 1 : 0, +m[1]).run();
+          return json({ ok: true });
+        }
+        if (path === "/admin/testmail") {
+          try {
+            const E = ENV && ENV.EMAIL;
+            if (!E) return new Response("binding EMAIL absent — renvoyer le deploiment", { status: 500 });
+            await E.send({ to: "contact." + "pa" + "creation" + "@gmail.com", from: "contact@" + "pa" + "creation" + ".fr", subject: "Test alerte P.A. Galerie", text: "Ceci est un mail de test de l'application galerie." });
+            return new Response("OK — mail envoye");
+          } catch (e) {
+            return new Response("ERREUR: " + (e && (e.message || String(e))), { status: 500 });
+          }
+        }
         if (path === "/admin/leads/import" && isPost) {
           const d = await req.json();
           const rows = Array.isArray(d.rows) ? d.rows.slice(0, 500) : [];
