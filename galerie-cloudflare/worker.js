@@ -263,6 +263,14 @@ async function ensureDb(env) {
       event_id INTEGER, source TEXT DEFAULT 'manuel',
       created TEXT DEFAULT (datetime('now')))`).run();
   } catch { }
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS social_posts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reseau TEXT DEFAULT 'instagram', caption TEXT DEFAULT '', hashtags TEXT DEFAULT '',
+      photos TEXT DEFAULT '', planned_at TEXT, statut TEXT DEFAULT 'programme',
+      published_at TEXT, created TEXT DEFAULT (datetime('now')))`)
+
+      .run();  } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS stats_day (d TEXT PRIMARY KEY, hits INTEGER DEFAULT 0)`).run(); } catch { }
   try {
     const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
@@ -1510,8 +1518,200 @@ document.querySelectorAll('#ctab tr').forEach(function(tr,i){if(!i)return;tr.sty
 </script>`, { nav: ADMIN_NAV, logout: true });
 }
 
+/* ================= Réseaux sociaux (admin) ================= */
+const RESEAUX = { instagram: "Instagram", facebook: "Facebook", deux: "Instagram + Facebook" };
+function isoParis(d) { return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(d || new Date()); }
+function pil(annee, mois, jour) { return annee + "-" + String(mois).padStart(2, "0") + "-" + String(jour).padStart(2, "0"); }
+function reseauxCalendrier(y, mo, parJour) {
+  const jours = ["L", "M", "M", "J", "V", "S", "D"];
+  const head = "<tr>" + jours.map(n => `<th style="width:14.28%;text-align:center;font-size:.68rem">${n}</th>`).join("") + "</tr>";
+  const nbJours = new Date(Date.UTC(y, mo + 1, 0)).getUTCDate();
+  const decal = (new Date(Date.UTC(y, mo, 1)).getUTCDay() + 6) % 7;
+  const aujourdhui = isoParis();
+  const cells = [];
+  for (let i = 0; i < decal; i++) cells.push(`<td></td>`);
+  for (let dd = 1; dd <= nbJours; dd++) {
+    const cle = pil(y, mo + 1, dd);
+    const liste = (parJour[cle] || []).map(p => {
+      const style = p.statut === "publie" ? "background:#e7f4ea;color:#1d6b34"
+        : (p.statut === "brouillon" ? "background:#efe9e0;color:#7a6f60"
+        : (cle <= aujourdhui ? "background:#fdece7;color:#b3402e;font-weight:700" : "background:#f4efe6"));
+      const nom = (RESEAUX[p.reseau] || p.reseau).replace("Instagram + Facebook", "IG+FB");
+      return `<a href="/admin/reseaux/${p.id}" style="display:block;border-radius:6px;padding:.08rem .3rem;margin:.12rem 0;font-size:.62rem;text-decoration:none;${style}"><b>${esc(nom)}</b> ${esc((p.caption || "sans texte").slice(0, 22))}</a>`;
+    }).join("");
+    cells.push(`<td style="vertical-align:top;border-top:1px solid rgba(0,0,0,.08);height:74px${cle === aujourdhui ? ";background:#faf1df" : ""}"><b style="font-size:.72rem;opacity:.55">${dd}</b>${liste}</td>`);
+  }
+  while (cells.length % 7) cells.push(`<td></td>`);
+  let lignes = "";
+  for (let i = 0; i < cells.length; i += 7) lignes += "<tr>" + cells.slice(i, i + 7).join("") + "</tr>";
+  return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-top:.6rem"><thead>${head}</thead><tbody>${lignes}</tbody></table>`;
+}
+async function adminReseaux(url) {
+  const maintenant = new Date();
+  let y = maintenant.getFullYear(), mo = maintenant.getMonth();
+  const mp = url.searchParams.get("mois");
+  if (mp && /^\d{4}-\d{2}$/.test(mp)) { y = +mp.slice(0, 4); mo = +mp.slice(5, 7) - 1; }
+  const aujourdhui = isoParis();
+  const posts = (await DB.prepare(`SELECT * FROM social_posts ORDER BY planned_at, id`).all()).results;
+  const parJour = {};
+  for (const p of posts) { const j = String(p.planned_at || "").slice(0, 10); (parJour[j] = parJour[j] || []).push(p); }
+  const aPublier = posts.filter(p => p.statut === "programme" && String(p.planned_at || "").slice(0, 10) <= aujourdhui);
+  const aVenir = posts.filter(p => p.statut === "programme" && String(p.planned_at || "").slice(0, 10) > aujourdhui);
+  const brouillons = posts.filter(p => p.statut === "brouillon");
+  const publies = posts.filter(p => p.statut === "publie").slice(-10).reverse();
+  const lib = new Intl.DateTimeFormat("fr-FR", { month: "long", year: "numeric", timeZone: "Europe/Paris" }).format(new Date(Date.UTC(y, mo, 2)));
+  const li = p => {
+    const t = esc((p.caption || "(sans texte)").slice(0, 60).replace(/\n/g, " "));
+    const quand = p.planned_at ? esc(String(p.planned_at).replace("T", " ").slice(0, 16)) : "—";
+    return `<tr><td><a href="/admin/reseaux/${p.id}">${t}</a></td><td>${esc(RESEAUX[p.reseau] || p.reseau)}</td><td style="white-space:nowrap">${quand}</td></tr>`;
+  };
+  const moisPrec = new Date(Date.UTC(y, mo - 1, 1)).toISOString().slice(0, 7);
+  const moisSuiv = new Date(Date.UTC(y, mo + 1, 1)).toISOString().slice(0, 7);
+  const moisCour = pil(y, mo + 1, 1).slice(0, 7);
+  const corps = `
+<div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start">
+  <div class="card" style="flex:2 1 480px;min-width:320px">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem">
+      <h2 style="margin:0;text-transform:capitalize">${lib}</h2>
+      <div style="display:flex;gap:.4rem;flex-wrap:wrap">
+        <a class="btn ghost small" href="/admin/reseaux?mois=${moisPrec}">←</a>
+        <a class="btn ghost small" href="/admin/reseaux?mois=${moisCour}">aujourd'hui</a>
+        <a class="btn ghost small" href="/admin/reseaux?mois=${moisSuiv}">→</a>
+        <a class="btn small" href="/admin/reseaux/nouveau">Programmer une publication</a>
+      </div>
+    </div>
+    ${reseauxCalendrier(y, mo, parJour)}
+  </div>
+  <div style="flex:1 1 300px;min-width:280px">
+    <div class="card"><h3 style="margin-top:0">À publier</h3>
+      ${aPublier.length ? `<table style="width:100%">${aPublier.map(li).join("")}</table>` : `<p class="muted">Rien à publier aujourd'hui.</p>`}
+    </div>
+    <div class="card"><h3 style="margin-top:0">À venir (${aVenir.length})</h3>
+      ${aVenir.length ? `<table style="width:100%">${aVenir.slice(0, 8).map(li).join("")}</table>` : `<p class="muted">Aucune publication programmée.</p>`}
+    </div>
+    <div class="card"><h3 style="margin-top:0">Brouillons (${brouillons.length})</h3>
+      ${brouillons.length ? `<table style="width:100%">${brouillons.slice(0, 8).map(li).join("")}</table>` : `<p class="muted">Aucun brouillon.</p>`}
+    </div>
+    <div class="card"><h3 style="margin-top:0">Dernières publiées</h3>
+      ${publies.length ? `<table style="width:100%">${publies.map(li).join("")}</table>` : `<p class="muted">Aucune publication marquée comme publiée.</p>`}
+    </div>
+  </div>
+</div>
+<p class="muted">La publication automatique sur Instagram ou Facebook demande la connexion de ton compte professionnel Meta — on l'activera le jour où tu le veux. En attendant, chaque publication préparée te donne le texte prêt à copier et les photos prêtes à télécharger, au bon moment.</p>`;
+  return layout("Réseaux sociaux", corps, { nav: ADMIN_NAV, logout: true });
+}
+async function adminReseauForm(q) {
+  const id = +q.get("id") || 0;
+  const p = id ? await DB.prepare(`SELECT * FROM social_posts WHERE id=?`).bind(id).first() : null;
+  const choisis = new Set(String((p && p.photos) || "").split(","));
+  const photos = (await DB.prepare(`SELECT id, album FROM site_photos WHERE visible=1 ORDER BY id DESC LIMIT 500`).all()).results;
+  const grille = photos.map(ph => {
+    const on = choisis.has(String(ph.id));
+    return `<label class="selph" style="display:inline-block;position:relative;margin:.15rem;cursor:pointer"><input type="checkbox" class="pick" value="${ph.id}" ${on ? "checked" : ""} style="position:absolute;top:.25rem;left:.25rem;z-index:2;width:auto"><img src="/site-photo/${ph.id}" alt="${esc(ph.album || "")}" style="width:86px;height:86px;object-fit:cover;border-radius:8px;display:block;border:3px solid ${on ? "#c9a35c" : "transparent"}"></label>`;
+  }).join("");
+  const quandVal = p && p.planned_at ? String(p.planned_at).slice(0, 16) : "";
+  const corps = `
+<a class="btn ghost small" href="/admin/reseaux">← Retour au calendrier</a>
+<div class="card" style="max-width:820px;margin-top:.8rem">
+  <form method="post" action="/admin/reseaux/nouveau">
+    <input type="hidden" name="id" value="${id || ""}">
+    <input type="hidden" name="photos" id="photoschamps" value="">
+    <div class="row">
+      <div><label>Réseau</label><select name="reseau">
+        <option value="instagram" ${p && p.reseau === "instagram" ? "selected" : ""}>Instagram</option>
+        <option value="facebook" ${p && p.reseau === "facebook" ? "selected" : ""}>Facebook</option>
+        <option value="deux" ${p && p.reseau === "deux" ? "selected" : ""}>Instagram + Facebook</option>
+      </select></div>
+      <div><label>Date et heure de publication</label><input type="datetime-local" name="quand" value="${quandVal}"></div>
+    </div>
+    <label>Texte de la publication</label>
+    <textarea name="caption" rows="6" style="width:100%" placeholder="Le texte que tu copieras dans Instagram...">${esc((p && p.caption) || "")}</textarea>
+    <label>Hashtags (facultatif)</label>
+    <input name="hashtags" style="width:100%" value="${esc((p && p.hashtags) || "")}" placeholder="#photographemariage #pasdecalais">
+    <p style="margin:1rem 0 .3rem"><b>Photos (${photos.length})</b>
+      <input id="filtrephoto" placeholder="filtrer par séance..." style="margin-left:.5rem">
+      <span class="muted" id="comptph"></span></p>
+    <div id="photogrille">${grille}</div>
+    <p style="margin-top:1rem;display:flex;gap:.6rem;flex-wrap:wrap">
+      <button class="btn" name="enregistrer" value="programme">Programmer</button>
+      <button class="btn ghost" name="enregistrer" value="brouillon">Enregistrer en brouillon</button>
+    </p>
+  </form>
+</div>
+<script>
+(function(){
+  var f = document.getElementById('filtrephoto');
+  var g = document.getElementById('photogrille');
+  f.addEventListener('input', function(){
+    var v = f.value.toLowerCase().trim();
+    g.querySelectorAll('label.selph').forEach(function(l){
+      var album = l.querySelector('img').alt || '';
+      l.style.display = (!v || album.toLowerCase().indexOf(v) >= 0) ? '' : 'none';
+    });
+  });
+  var champ = document.getElementById('photoschamps');
+  function sync(){
+    var ids = [];
+    g.querySelectorAll('input.pick:checked').forEach(function(c){ ids.push(c.value); });
+    champ.value = ids.join(',');
+    document.getElementById('comptph').textContent = ' — ' + ids.length + ' photo(s) choisie(s) (10 max)';
+    g.querySelectorAll('label.selph').forEach(function(l){
+      var c = l.querySelector('input.pick');
+      l.querySelector('img').style.borderColor = c.checked ? '#c9a35c' : 'transparent';
+    });
+  }
+  g.addEventListener('change', sync);
+  sync();
+})();
+</script>`;
+  return layout(p ? "Modifier la publication" : "Programmer une publication", corps, { nav: ADMIN_NAV, logout: true });
+}
+async function adminReseauDetail(id) {
+  const p = await DB.prepare(`SELECT * FROM social_posts WHERE id=?`).bind(id).first();
+  if (!p) return redirect("/admin/reseaux");
+  const ids = String(p.photos || "").split(",").filter(s => /^\d+$/.test(s));
+  const texte = [p.caption || "", "", p.hashtags || ""].join("\n").trim();
+  const statutPill = p.statut === "publie"
+    ? `<span class="pill ok">publiée</span> le ${esc(String(p.published_at || "").slice(0, 16))}`
+    : p.statut === "brouillon" ? `<span class="pill">brouillon</span>`
+    : `<span class="pill">programmée</span> le ${esc(String(p.planned_at || "").replace("T", " ").slice(0, 16))}`;
+  const corps = `
+<a class="btn ghost small" href="/admin/reseaux">← Calendrier</a>
+<div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start;margin-top:.8rem">
+<div class="card" style="flex:1 1 420px;min-width:300px">
+  <h3 style="margin-top:0">${esc(RESEAUX[p.reseau] || p.reseau)}</h3>
+  <p>${statutPill}</p>
+  <label>Texte à copier</label>
+  <textarea id="textepub" rows="9" style="width:100%">${esc(texte)}</textarea>
+  <p style="display:flex;gap:.6rem;flex-wrap:wrap;margin-top:.8rem">
+    <button class="btn small" id="copier">Copier le texte</button>
+    ${p.statut !== "publie" ? `<form method="post" action="/admin/reseaux/${p.id}/publie" style="display:inline"><button class="btn small">Marquer comme publiée</button></form>` : ""}
+    <a class="btn ghost small" href="/admin/reseaux/nouveau?id=${p.id}">Modifier</a>
+    <form method="post" action="/admin/reseaux/${p.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer cette publication ?')"><button class="btn small danger">Supprimer</button></form>
+  </p>
+</div>
+<div class="card" style="flex:1 1 420px;min-width:300px">
+  <h3 style="margin-top:0">Photos (${ids.length})</h3>
+  <p class="muted" style="font-size:.82rem">Touche une photo pour l'ouvrir en grand, puis enregistre-la sur ton téléphone avant de publier.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:.4rem">
+    ${ids.map(i => `<a href="/site-photo/${i}" target="_blank" rel="noopener"><img src="/site-photo/${i}" style="width:120px;height:120px;object-fit:cover;border-radius:8px;display:block" alt=""></a>`).join("")}
+  </div>
+</div>
+</div>
+<script>
+document.getElementById('copier').addEventListener('click', function(){
+  var t = document.getElementById('textepub');
+  var b = this;
+  function fini(){ b.textContent = 'Copié !'; setTimeout(function(){ b.textContent = 'Copier le texte'; }, 2000); }
+  if (navigator.clipboard) navigator.clipboard.writeText(t.value).then(fini, function(){ t.select(); document.execCommand('copy'); fini(); });
+  else { t.select(); document.execCommand('copy'); fini(); }
+});
+</script>`;
+  return layout("Publication", corps, { nav: ADMIN_NAV, logout: true });
+}
+
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -2762,6 +2962,31 @@ export default {
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
         if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/reseaux") return html(await adminReseaux(url));
+        if (path === "/admin/reseaux/nouveau") {
+          if (isPost) {
+            const f = await formFields();
+            const ids = String(f.photos || "").split(",").filter(s => /^\d+$/.test(s)).slice(0, 10);
+            const reseau = ["instagram", "facebook", "deux"].includes(f.reseau) ? f.reseau : "instagram";
+            const caption = String(f.caption || "").slice(0, 2200);
+            const hashtags = String(f.hashtags || "").slice(0, 300);
+            const planned = String(f.quand || "").slice(0, 16);
+            const statut = f.enregistrer === "brouillon" ? "brouillon" : "programme";
+            if (+f.id) {
+              await DB.prepare(`UPDATE social_posts SET reseau=?,caption=?,hashtags=?,planned_at=?,statut=?,photos=? WHERE id=?`).bind(reseau, caption, hashtags, planned, statut, ids.join(","), +f.id).run();
+              return redirect("/admin/reseaux/" + f.id);
+            }
+            const r = await DB.prepare(`INSERT INTO social_posts (reseau,caption,hashtags,planned_at,statut,photos) VALUES (?,?,?,?,?,?)`).bind(reseau, caption, hashtags, planned, statut, ids.join(",")).run();
+            return redirect("/admin/reseaux/" + r.meta.last_row_id);
+          }
+          return html(await adminReseauForm(url.searchParams));
+        }
+        m = path.match(/^\/admin\/reseaux\/(\d+)\/publie$/);
+        if (m && isPost) { await DB.prepare(`UPDATE social_posts SET statut='publie', published_at=datetime('now') WHERE id=?`).bind(+m[1]).run(); return redirect("/admin/reseaux"); }
+        m = path.match(/^\/admin\/reseaux\/(\d+)\/delete$/);
+        if (m && isPost) { await DB.prepare(`DELETE FROM social_posts WHERE id=?`).bind(+m[1]).run(); return redirect("/admin/reseaux"); }
+        m = path.match(/^\/admin\/reseaux\/(\d+)$/);
+        if (m && !isPost) return html(await adminReseauDetail(+m[1]));
         if (path === "/admin/site/selection") return html(await adminSelection(new URL(req.url).searchParams));
         m = path.match(/^\/admin\/site\/photos\/(\d+)\/visible$/);
         if (m && isPost) {
