@@ -108,19 +108,24 @@ const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat sign
 const WHATS = "33672515268";
 const CONTACT_MAIL = "contact@" + "pa" + "creation" + ".fr";
 const GOGLE_REVIEW = "https://urls.fr/NZ9LFl";
+/* les deux prénoms des mariés à partir du nom du dossier (« Sophie & Marc Evrard »), sinon le prénom du compte */
+function prenoms(ev, u) {
+  const f = (ev && ev.couple) ? String(ev.couple).split("&").map(x => x.trim().split(/[\s/]+/)[0]).filter(Boolean).slice(0, 2).join(" & ") : "";
+  return f || (u && u.name ? String(u.name).trim().split(/\s+/)[0] : "");
+}
 function tutoSteps() {
   return `<ol>
-    <li><b>Avant le grand jour</b> — le décompte « J-… » s'affiche tout en haut de votre espace ; le jour passé, place à vos félicitations et à la promesse de vos photos.</li>
-    <li><b>Mes documents</b> — dans le menu en haut : devis, contrat, factures. Vous pouvez signer en ligne, les copies signées restent rangées ici.</li>
-    <li><b>La galerie</b> — dès que Paul publie vos photos, elles apparaissent dans l'onglet « Ma galerie », classées par moments de la journée.</li>
-    <li><b>Vos photos préférées</b> — touchez le petit cœur sur une photo. Elles se retrouvent dans l'onglet « Mes favoris », et vous les enregistrez en ZIP : vos favoris, une catégorie, ou tout l'album.</li>
-    <li><b>Votre avis</b> — une fois la galerie en ligne, un lien vous guide pour laisser un avis sur Google ; il aide énormément Paul.</li>
-    <li><b>Vos invités</b> — votre espace affiche un lien et un code à envoyer à votre famille : elle verra la galerie sans créer de compte.</li>
+    <li><b>Avant le grand jour</b> — votre décompte « J-… » s'affiche tout en haut ; le jour passé, place aux félicitations… et à la promesse de vos photos.</li>
+    <li><b>Mes documents</b> — dans le menu en haut : devis, contrat, factures. Signez en ligne, les copies signées restent rangées ici.</li>
+    <li><b>La galerie</b> — dès que je publie vos photos, elles apparaissent dans « Ma galerie », classées par moments de la journée.</li>
+    <li><b>Vos préférées</b> — touchez le petit cœur sur une photo. Elles se retrouvent dans « Mes favoris », et vous enregistrez où vous voulez : vos favoris, une catégorie, ou toute la galerie.</li>
+    <li><b>Votre avis</b> — une fois la galerie en ligne, un lien vous guide pour laisser un avis Google ; ça m'aide énormément.</li>
+    <li><b>Vos invités</b> — votre espace affiche le code à partager avec votre famille : elle verra la galerie sans créer de compte.</li>
   </ol>`;
 }
 /* e-mail pré-rempli envoyant au client le lien où il crée son profil */
 function inviteMailLink(link) {
-  const body = "Bonjour,\n\nVotre photographe P.A. Création a préparé votre dossier photo.\n\nPour y accéder (devis, contrat, galerie, documents), ouvrez ce lien et choisissez vous-même votre mot de passe :\n\n" + link + "\n\nCe lien ne fonctionne qu'une fois — gardez-le précieusement. En cas de problème, répondez simplement à cet e-mail.\n\nÀ très bientôt,\nPaul — P.A. Création\nPhotographe mariage & drone · Saint-Omer (62)";
+  const body = "Bonjour,\n\nMoi c'est Paul, votre photographe. J'ai préparé votre dossier photo.\n\nPour y accéder (devis, contrat, galerie, documents), ouvrez ce lien et choisissez vous-même votre mot de passe :\n\n" + link + "\n\nCe lien ne fonctionne qu'une fois — gardez-le précieusement. En cas de problème, répondez simplement à cet e-mail.\n\nÀ très bientôt,\nPaul — P.A. Création\nPhotographe mariage & drone · Saint-Omer (62)";
   return `mailto:?subject=${encodeURIComponent("Votre accès à votre dossier photo — P.A. Création")}&body=${encodeURIComponent(body)}`;
 }
 function mailLink(txt) { return `mailto:${CONTACT_MAIL}?subject=${encodeURIComponent("Dossier photo — " + txt)}&body=${encodeURIComponent(txt + "\n\n(Précisez votre nom et la date de votre événement.)\n")}`; }
@@ -372,6 +377,16 @@ h1,h2,h3{letter-spacing:.01em}
 .secat .dlcat:hover{border-color:var(--acc)}
 .dlbar{position:sticky;top:54px;z-index:22;display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.9rem 0 .3rem;padding:.55rem .5rem;background:rgba(250,246,240,.96);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.06)}
 @media (max-width:640px){.dlbar{top:50px;padding:.45rem .4rem;gap:.4rem}.dlbar .btn.small{padding:.4rem .6rem;font-size:.74rem}}
+html,body{max-width:100%;overflow-x:hidden}
+#docs,#devis,#contrat,#facture,#pieces,#pieces *,#avis{scroll-margin-top:130px}
+@media (max-width:640px){
+  .card{padding:1rem .85rem}
+  .card table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+  .card table th,.card table td{padding:.45rem .5rem;font-size:.83rem}
+  .card table .btn.small{padding:.35rem .55rem;font-size:.72rem;white-space:nowrap}
+  .wrap{overflow-wrap:break-word}
+  .cover-hero .legende{font-size:1.15rem;padding:1.8rem 1rem .8rem}
+}
 .tl{display:flex;margin-top:1rem}
 .tl .tstep{flex:1;text-align:center;position:relative;font-size:.76rem;font-weight:600;color:var(--muted)}
 .tl .tstep::before{content:"";position:absolute;top:9px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
@@ -549,8 +564,7 @@ async function espacePage(s) {
   const seenT = {};
   const docsHtml = docs.length ? docs.map(d => { const a = !seenT[d.t] ? (ANCH[d.t] || "") : ""; seenT[d.t] = 1; return `<tr${a ? ` id="${a}"` : ""}><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`; }).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
-  const firstsOf = (ev && ev.couple) ? String(ev.couple).split("&").map(x => x.trim().split(/[\s/]+/)[0]).filter(Boolean).slice(0, 2).join(" & ") : "";
-  const firstName = firstsOf || (String(u.name || "").trim().split(/\s+/)[0] || "");
+  const firstName = prenoms(ev, u);
   let cd = null;
   if (ev && ev.wedding_date) {
     const wd = new Date(String(ev.wedding_date) + "T12:00:00");
@@ -565,57 +579,73 @@ async function espacePage(s) {
   return layout("Mon espace", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
   <div class="cover-hero${cover ? "" : " cover-hero--plain"}">${cover ? `<img src="/p/${cover.id}/preview" alt="">` : ""}<div class="legende">${ev && cd && cd.past && !ev.published ? `Toutes nos félicitations !<div class="cdsub">Votre galerie sera mise en ligne très prochainement — vos photos sont en cours de tri et de retouche.</div>` : `Bonjour ${esc(firstName || "vous")}${cd && cd.big ? ` <span class="cd">${cd.big}</span>` : ""}${cd && cd.sub ? `<div class="cdsub">${cd.sub}</div>` : ""}`}</div></div>
-  ${ev ? `<p class="muted" style="margin-top:-.3rem">Dossier <b>${esc(ev.couple)}</b>${ev.wedding_date ? ` · mariage du ${esc(ev.wedding_date)}` : ""}</p>` : `<div class="card" style="border-left:4px solid var(--acc)">Votre compte est créé ✓ Votre photographe va le relier à votre dossier — vous recevrez une notification dès que votre galerie et vos documents y apparaîtront.</div>`}
+  ${ev ? `<p class="muted" style="margin-top:-.3rem">Dossier <b>${esc(ev.couple)}</b>${ev.wedding_date ? ` · mariage du ${esc(ev.wedding_date)}` : ""}</p>` : `<div class="card" style="border-left:4px solid var(--acc)">Votre compte est créé ✓ Je vais le relier à votre dossier — vous recevrez un e-mail dès que vos documents et votre galerie y apparaîtront.</div>`}
   ${ev && cd && cd.past && !ev.published ? `<div class="card" style="border-left:4px solid var(--acc)"><h3>Vos photos arrivent !</h3>
-    <p class="muted" style="margin-bottom:.6rem">Votre mariage du ${esc(String(ev.wedding_date).slice(8, 10) + "/" + String(ev.wedding_date).slice(5, 7) + "/" + String(ev.wedding_date).slice(0, 4))} est passé — Paul trie, sélectionne et retouche déjà vos plus belles images. La galerie s'ouvrira ici même dès la livraison, vous recevrez un e-mail.</p>
+    <p class="muted" style="margin-bottom:.6rem">Votre mariage du ${esc(String(ev.wedding_date).slice(8, 10) + "/" + String(ev.wedding_date).slice(5, 7) + "/" + String(ev.wedding_date).slice(0, 4))} est passé — je trie, je sélectionne et je retouche déjà vos plus belles images. La galerie s'ouvrira ici même dès la livraison — vous recevrez un e-mail.</p>
     <p style="margin:0" class="muted">L'avis Google ne vous sera demandé qu'une fois la galerie ouverte — chaque chose en son temps, les photos d'abord.</p>
   </div>` : ""}
   ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div>
-    ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape en cours chez votre photographe. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
+    ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape que je traite en ce moment. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
   </div>` : ""}
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:1rem">
     <div class="card center">
       <h3>Votre galerie</h3>
-      ${ev && ev.published ? `<p class="muted">Vos photos sont en ligne.</p><a class="btn" style="width:100%" href="/galerie">Ouvrir ma galerie</a>` : `<p class="muted"><b style="color:var(--ink)">En cours</b> — elle apparaîtra ici dès que vos photos seront livrées.</p><p style="margin-bottom:0"><a class="btn ghost" style="width:100%" href="/galerie">Voir la galerie</a></p><p class="muted" style="margin:.5rem 0 0;font-size:.8rem">Une question sur la livraison ? <a href="${waLink("Où en est la livraison de nos photos ?")}" target="_blank" rel="noopener">WhatsApp</a> · <a href="${mailLink("Où en est la livraison de nos photos ?")}">e-mail</a></p>`}
+      ${ev && ev.published ? `<p class="muted">Vos photos sont en ligne.</p><a class="btn" style="width:100%" href="/galerie">Ouvrir ma galerie</a>` : `<p class="muted"><b style="color:var(--ink)">En cours</b> — elles apparaîtront ici dès que je vous les livre.</p><p style="margin-bottom:0"><a class="btn ghost" style="width:100%" href="/galerie">Voir la galerie</a></p><p class="muted" style="margin:.5rem 0 0;font-size:.8rem">Une question sur la livraison ? <a href="${waLink("Où en est la livraison de nos photos ?")}" target="_blank" rel="noopener">WhatsApp</a> · <a href="${mailLink("Où en est la livraison de nos photos ?")}">e-mail</a></p>`}
     </div>
     <div class="card center">
       <h3>Contacter Paul</h3>
-      <p class="muted">Réponse directe sur WhatsApp, sans passer par les e-mails.</p>
+      <p class="muted">Je réponds en direct sur WhatsApp, sans passer par les e-mails.</p>
       <a class="btn small" style="width:100%;margin-bottom:.4rem" target="_blank" rel="noopener" href="${waLink("J'ai une question sur mon dossier.")}">Question sur mon dossier</a>
       <a class="btn small ghost" style="width:100%;margin-bottom:.4rem" target="_blank" rel="noopener" href="${waLink("Où en est la livraison de nos photos ?")}" >État d'avancement</a>
       <a class="btn small ghost" style="width:100%" target="_blank" rel="noopener" href="${waLink("Nous tenions à vous remercier !")}" >Un merci</a>
     </div>
     <div class="card center">
       <h3>Laisser un avis</h3>
-      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && ev.published ? `<p class="muted">Votre galerie est en ligne — quelques mots sur Google aideraient beaucoup Paul !</p><a class="btn" style="width:100%" target="_blank" rel="noopener" href="https://urls.fr/NZ9LFl">Laisser un avis Google ↗</a>` : `<p class="muted">Proposé dès la publication de votre galerie.</p>`}
+      ${myAvis ? `<p class="muted">Merci ! Votre avis est déposé (${myAvis.stars}/5).</p><p class="welcome" style="text-align:left;margin-bottom:0">« ${esc((myAvis.text || "").slice(0, 140))}${(myAvis.text || "").length > 140 ? "…" : ""} »</p>` : ev && ev.published ? `<p class="muted">Votre galerie est en ligne — quelques mots sur Google m'aideraient beaucoup !</p><a class="btn" style="width:100%" target="_blank" rel="noopener" href="https://urls.fr/NZ9LFl">Laisser un avis Google ↗</a>` : `<p class="muted">Proposé dès la publication de votre galerie.</p>`}
     </div>
   </div>
   <div class="card" style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap">
     <img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="Logo P.A. Création" style="width:60px;height:60px;border-radius:50%;object-fit:cover;background:#fff;border:2px solid var(--acc);padding:4px">
-    <div style="flex:1;min-width:200px"><b style="font-size:1.05rem">Paul — votre photographe</b><br><span class="muted">Une question sur votre dossier ? Je réponds en direct.</span></div>
+    <div style="flex:1;min-width:200px"><b style="font-size:1.05rem">Paul · P.A. Création</b><br><span class="muted">Une question sur votre dossier ? Écrivez-moi, je réponds en direct.</span></div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn small ghost" href="${waLink("Bonjour, j'ai une question sur mon dossier.")}" target="_blank" rel="noopener">WhatsApp</a> <a class="btn small ghost" href="${mailLink("Bonjour, j'ai une question sur mon dossier.")}">E-mail</a></div>
   </div>
-  ${ev && ev.guest_code ? `<div class="card"><h3>Partager votre galerie avec vos invités</h3>
-    <p class="muted" style="margin-top:0">Une fois votre galerie publiée, envoyez ce lien et ce code à votre famille : elle verra vos photos sans créer de compte.</p>
-    <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.6rem">
-      <input id="glink" readonly value="${esc((ORIGIN || "") + "/")}" style="flex:1;min-width:200px;padding:.55rem .7rem;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff">
-      <span class="badge" style="font-size:.95rem;white-space:nowrap">Code : <b style="letter-spacing:.12em">${esc(ev.guest_code)}</b></span>
+  ${ev && ev.guest_code ? `<div class="card" id="partage"><h3>Partager votre galerie avec vos invités</h3>
+    <p class="muted" style="margin-top:0">Une fois la galerie publiée, votre famille la découvre avec ce simple code — sans créer de compte.</p>
+    <div style="display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin:.2rem 0 .9rem">
+      <span class="badge" style="font-size:1.02rem;padding:.5rem 1rem">Code invités : <b style="letter-spacing:.14em;font-size:1.08rem">${esc(ev.guest_code)}</b></span>
     </div>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-      <button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('glink').value+' — code : ${esc(ev.guest_code)}').then(function(){toast('Lien et code copiés — collez où vous voulez !')})">Copier le lien + le code</button>
-      <a class="btn small" target="_blank" rel="noopener" href="${waLink("Voici l'accès à notre galerie photo : " + (ORIGIN || "") + "/ — code : " + ev.guest_code)}">Envoyer par WhatsApp</a>
+      <button class="btn small" id="sharebtn">Partager</button>
+      <button class="btn small ghost" id="copybtn">Copier le lien + le code</button>
+      <a class="btn small ghost" target="_blank" rel="noopener" href="${waLink("Voici l'accès à notre galerie photo : " + (ORIGIN || "") + "/ — code : " + ev.guest_code)}">WhatsApp</a>
+      <a class="btn small ghost" href="mailto:?subject=${encodeURIComponent("Notre galerie photo")}&body=${encodeURIComponent((ORIGIN || "") + "/ — code : " + ev.guest_code + "\n\n(Ouvre le lien et tape le code)")}">E-mail</a>
     </div>
-  </div>` : ""}
+    <p class="muted" style="margin:.7rem 0 0;font-size:.82rem">« Partager » ouvre les applications de votre téléphone : WhatsApp, messages, e-mail, réseaux sociaux… Vous choisissez, rien à recopier.</p>
+  </div>
+  <script>(function(){
+    var st = ${JSON.stringify((ORIGIN || "https://" + "") + "/ — code : " + (ev ? ev.guest_code : ""))};
+    var sb = document.getElementById('sharebtn');
+    if (sb) sb.onclick = function () {
+      if (navigator.share) { navigator.share({ title: "Notre galerie P.A. Création", text: st }).catch(function () { }); }
+      else if (navigator.clipboard) { navigator.clipboard.writeText(st).then(function () { toast("Lien et code copiés — collez où vous voulez !"); }); }
+      else { toast(st); }
+    };
+    var cb = document.getElementById('copybtn');
+    if (cb) cb.onclick = function () {
+      if (navigator.clipboard) navigator.clipboard.writeText(st).then(function () { toast("Lien et code copiés — collez où vous voulez !"); });
+      else toast(st);
+    };
+  })();</script>` : ""}
   <div class="card" id="docs"><h3>Mes documents</h3>
     <table><thead><tr><th>Type</th><th>Référence</th><th>État</th><th></th></tr></thead><tbody>${docsHtml}</tbody></table>
     <p class="muted" style="margin-bottom:0">Signer = taper votre nom sous « Bon pour accord ». La copie signée est rangée automatiquement dans votre dossier, et reste téléchargeable ici.</p>
   </div>
   ${!invoices.length ? `<div class="card"><h3>Votre facture</h3>
-    ${ev && ev.facture_demandee ? `<p style="margin-bottom:0">Votre demande est bien transmise — votre photographe prépare votre facture, elle apparaîtra ici dès qu'elle sera émise.</p>` : ev ? `<p class="muted" style="margin-top:0">La facture n'est pas automatique : demandez-la quand vous en avez besoin (après le devis signé ou pour l'acompte).</p><form method="post" action="/espace/demande-facture" style="margin-bottom:0"><button class="btn">Demander la création de ma facture</button></form>` : `<p class="muted" style="margin-bottom:0">Votre facture apparaîtra ici dès que votre compte sera relié à un dossier.</p>`}
+    ${ev && ev.facture_demandee ? `<p style="margin-bottom:0">Votre demande est bien transmise — je prépare votre facture, elle apparaîtra ici dès qu'elle sera émise.</p>` : ev ? `<p class="muted" style="margin-top:0">La facture n'est pas automatique : demandez-la quand vous en avez besoin (après le devis signé ou pour l'acompte).</p><form method="post" action="/espace/demande-facture" style="margin-bottom:0"><button class="btn">Demander la création de ma facture</button></form>` : `<p class="muted" style="margin-bottom:0">Votre facture apparaîtra ici dès que votre compte sera relié à un dossier.</p>`}
   </div>` : ""}
   ${dossierFiles.length ? `<div class="card" id="pieces"><h3>Documents de votre dossier</h3>
     <ul style="margin:.3rem 0 0;padding-left:1.2rem">${dossierFiles.map(x => `<li style="margin:.35rem 0"><a href="/docu/${x.id}" target="_blank" rel="noopener">${esc(x.name)}</a> <span class="muted">(${fmtSize(x.size)})</span></li>`).join("")}</ul>
-    <p class="muted" style="margin:.6rem 0 0">Votre photographe a déposé ces documents pour vous.</p>
+    <p class="muted" style="margin:.6rem 0 0">J'ai déposé ces documents pour vous.</p>
   </div>` : ""}
   <div class="card"><h3>Votre compte</h3>
     <p class="muted" style="margin-top:0">Vous êtes deux ? Renseignez le deuxième e-mail et les téléphones : vos documents vous parviennent dès que l'un des deux est reconnu. Connectez-vous avec l'un ou l'autre e-mail.</p>
@@ -634,7 +664,7 @@ async function espacePage(s) {
     <form method="post" action="/espace/avis">
       <div class="row"><div style="max-width:180px"><label>Votre note</label><select name="stars"><option>5 — Parfait</option><option>4</option><option>3</option><option>2</option><option>1</option></select></div></div>
       <label>Vos mots (quelques lignes suffisent)</label><textarea name="text" rows="4" required placeholder="Ce que vous avez apprécié, un souvenir, un détail qui a fait la différence…"></textarea>
-      <p style="margin-top:.8rem"><button class="btn">Publier mon avis</button> <span class="muted">Visible par votre photographe ; il pourra, avec votre accord, le montrer à de futurs mariés.</span></p>
+      <p style="margin-top:.8rem"><button class="btn">Publier mon avis</button> <span class="muted">Visible par moi seul ; avec votre accord, je pourrai le montrer à de futurs mariés.</span></p>
     </form>
   </div>` : ""}
   <div id="tutopop" style="display:none"><div class="box">
@@ -907,7 +937,7 @@ async function galleryPage(s, mode) {
 <div class="wrap" style="padding:3rem 1rem">
   <div class="card center" style="max-width:520px;margin:0 auto">
     <h2>Votre galerie est en cours de préparation</h2>
-    <p class="muted">Paul trie et retouche encore les plus belles images de votre journée.<br>Vous recevrez le lien définitif dès la publication — c'est pour très bientôt&nbsp;!</p>
+    <p class="muted">Je trie et retouche encore les plus belles images de votre journée.<br>Vous recevrez le lien définitif dès la publication — c'est pour très bientôt&nbsp;!</p>
     <p style="margin-top:1.2rem">${mode === "guest" ? '<a class="btn ghost" href="/">Retour</a>' : '<form method="post" action="/logout" style="display:inline"><button class="btn ghost">Se déconnecter</button></form>'}</p>
   </div>
 </div>`, mode === "client" ? { nav: `<a class="btn ghost small" href="/espace#docs">Mes documents</a><a class="subcat" href="/espace#devis">Devis</a><a class="subcat" href="/espace#contrat">Contrat</a><a class="subcat" href="/espace#facture">Facture</a><a class="subcat" href="/espace#pieces">Documents du dossier</a> <a class="btn ghost small" href="/tutoriel">Tutoriel</a>`, logout: true, who: ev.couple, avatar: s.user ? `<span class="avatar" title="${esc(s.user.name || s.user.email || "")}">${esc(initialsOf(s.user))}</span>` : "" } : { who: ev.couple, logout: mode === "client" });
@@ -955,13 +985,13 @@ async function galleryPage(s, mode) {
   ${cover ? `<div class="cover-hero"><img src="/p/${cover.id}/preview" alt=""><div class="legende">${esc(ev.couple)}${ev.wedding_date ? ` <span style="opacity:.75;font-size:.75em">· ${esc(ev.wedding_date)}</span>` : ""}</div></div>` : ""}
   <div class="card" style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
     <div><h2 style="margin:0">${esc(ev.couple)}${ev.wedding_date ? ` · ${esc(ev.wedding_date)}` : ""}</h2>
-    <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? `Bienvenue sur la galerie de ${esc(ev.couple)} — merci de ne pas partager le code.` : `Bonjour ${esc((s.user && s.user.name) || ev.couple)} — choisissez vos photos, la sélection est enregistrée automatiquement.`}</p></div>
+    <p class="muted" style="margin:.2rem 0 0">${mode === "guest" ? `Bienvenue sur la galerie de ${esc(ev.couple)} — merci de ne pas partager le code.` : `Bonjour ${esc(prenoms(ev, s.user) || ev.couple)} — choisissez vos photos, la sélection est enregistrée automatiquement.`}</p></div>
     ${quotaBar}
   </div>
   ${ev.welcome ? `<div class="welcome">${esc(ev.welcome)}</div>` : ""}
   ${mode === "client" && (ev.quota_album > 0 || ev.quota_tirages > 0) ? `
   <div id="pop"><div class="box">
-    <h2>Bonjour ${esc((s.user && s.user.name) || ev.couple)}</h2>
+    <h2>Bonjour ${esc(prenoms(ev, s.user) || ev.couple)}</h2>
     <p>Le plus beau moment est arrivé&nbsp;: <b>choisissez vos photos préférées&nbsp;!</b></p>
     <p>${ev.quota_album > 0 ? `<span class="obj">${ev.quota_album} photos pour l'album</span>` : ""}${ev.quota_tirages > 0 ? `<span class="obj">${ev.quota_tirages} pour les tirages</span>` : ""}</p>
     <p class="muted">Touchez les boutons «&nbsp;Album&nbsp;» / «&nbsp;Tirages&nbsp;» directement sur les photos — tout est enregistré automatiquement, vous pouvez revenir quand vous voulez.</p>
@@ -982,7 +1012,7 @@ async function galleryPage(s, mode) {
   ${photos.length ? `<div id="grid">${sectionsHtml}</div>` : `<div class="card center muted">Les photos arrivent bientôt — à très vite !</div>`}
   ${mode === "client" && ev.published && !galAvis ? `<div id="popav" style="display:none"><div class="box">
     <h2>Votre galerie est en ligne !</h2>
-    <p>Merci pour votre confiance. Si cette aventure vous a plu, un petit mot sur Google aide énormément Paul à faire connaître son travail — deux minutes chrono.</p>
+    <p>Merci pour votre confiance. Si cette aventure vous a plu, un petit mot sur Google m'aide énormément à faire connaître mon travail — deux minutes chrono.</p>
     <p style="margin:1rem 0 0;display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap"><a class="btn" target="_blank" rel="noopener" href="${GOGLE_REVIEW}">Laisser un avis Google ↗</a><button class="btn ghost" id="avok">Plus tard</button></p>
   </div></div>` : ""}
   <div id="lb" aria-hidden="true"><div class="lbbar"></div><button class="close" aria-label="Fermer">×</button><button class="navig prev" aria-label="Précédente">‹</button><img alt=""><button class="navig next" aria-label="Suivante">›</button></div>
@@ -1113,7 +1143,7 @@ async function adminHome() {
     <h3>Nouvel événement</h3>
     <form method="post" action="/admin/event/new">
       <div class="row">
-        <div><label>Noms du couple *</label><input name="couple" required placeholder="Jeanne & Rémi"></div>
+        <div><label>Noms du couple *</label><input placeholder="Prénom & Prénom — les deux prénoms s'affichent chez les mariés" name="couple" required placeholder="Jeanne & Rémi"></div>
         <div><label>Date du mariage</label><input name="wedding_date" type="date"></div>
       </div>
       <p style="margin-top:.9rem"><button class="btn">Créer l'événement</button></p>
@@ -1623,7 +1653,7 @@ async function adminEvent(id, q) {
     <h3>Réglages — ${esc(e.couple)}</h3>
     <form method="post" action="/admin/event/${id}/save">
       <div class="row">
-        <div><label>Noms du couple</label><input name="couple" value="${esc(e.couple)}" required></div>
+        <div><label>Noms du couple</label><input placeholder="Prénom & Prénom — les deux prénoms s'affichent chez les mariés" name="couple" value="${esc(e.couple)}" required></div>
         <div><label>Date</label><input name="wedding_date" type="date" value="${esc(e.wedding_date || "")}"></div>
       </div>
       <div class="row">
@@ -2004,7 +2034,7 @@ export default {
         const f = await formFields();
         const em0 = String(f.email || "").toLowerCase().trim();
         const u0 = em0 ? await DB.prepare(`SELECT invited FROM users WHERE lower(email)=? OR lower(COALESCE(email2,''))=?`).bind(em0, em0).first() : null;
-        if (u0 && u0.invited) return html(portalPage("Votre compte vient d'être créé par votre photographe : il n'a pas encore de mot de passe. Utilisez le lien d'activation qu'il vous a envoyé (il commence par « /activer/ ») pour choisir vous-même votre mot de passe."), 401);
+        if (u0 && u0.invited) return html(portalPage("Je viens de créer votre compte : il n'a pas encore de mot de passe. Utilisez le lien d'activation que je vous ai envoyé (il commence par « /activer/ ») pour choisir vous-même votre mot de passe."), 401);
         const u = await login(env, f.email, f.pass);
         if (!u) return html(portalPage("E-mail ou mot de passe incorrect."), 401);
         const token = await signToken(env, { u: u.id, r: u.role });
@@ -2075,13 +2105,13 @@ export default {
   <p class="center" style="margin:.8rem 0 0;font-size:.88rem">Lien reçu par erreur ? <a href="/">Se connecter</a></p>
 </div></section>`, { nav: "" });
         const u = await DB.prepare(`SELECT * FROM users WHERE invited=1 AND invite_token=?`).bind(m[1]).first();
-        if (!u) return html(actPage("Ce lien n'est plus valide (déjà activé ou expiré). Demandez un nouveau lien à votre photographe, ou connectez-vous si votre compte est déjà actif."), 404);
+        if (!u) return html(actPage("Ce lien n'est plus valide (déjà activé ou expiré). Demandez-moi un nouveau lien, ou connectez-vous si votre compte est déjà actif."), 404);
         if (isPost) {
           const f = await formFields();
           if (String(f.pass || "").length < 8) return html(actPage("Mot de passe trop court (8 caractères minimum)."), 400);
           if (f.pass !== f.confirm) return html(actPage("Les deux mots de passe diffèrent."), 400);
           const em = String(f.email || "").toLowerCase().trim();
-          if (em !== String(u.email).toLowerCase() && em !== String(u.email2 || "").toLowerCase()) return html(actPage("Cet e-mail ne correspond pas à l'invitation — utilisez l'adresse que votre photographe a enregistrée pour vous."), 400);
+          if (em !== String(u.email).toLowerCase() && em !== String(u.email2 || "").toLowerCase()) return html(actPage("Cet e-mail ne correspond pas à l'invitation — utilisez l'adresse que j'ai enregistrée pour vous."), 400);
           const salt = rnd(16);
           await DB.prepare(`UPDATE users SET pass_salt=?, pass_hash=?, invited=0, invite_token=NULL WHERE id=?`).bind(salt, await pbkdf2(f.pass, salt), u.id).run();
           const token = await signToken(env, { u: u.id, r: "client" });
@@ -2175,7 +2205,7 @@ export default {
         else if (s.role === "client" && s.event && x.event_id === s.event.id && x.visible) { /* ok */ }
         else return redirect(s.role === "client" ? "/espace" : "/");
         const obj = await BUCKET.get(x.key);
-        if (!obj) return html(layout("Document", `<div class="wrap" style="padding:3rem"><div class="card center">Ce document n'est plus disponible — demandez-le à votre photographe.</div></div>`), 404);
+        if (!obj) return html(layout("Document", `<div class="wrap" style="padding:3rem"><div class="card center">Ce document n'est plus disponible — demandez-le-moi.</div></div>`), 404);
         const ctype = (obj.httpMetadata && obj.httpMetadata.contentType) || x.ctype || "application/octet-stream";
         // les fichiers susceptibles d'exécuter du script (HTML, SVG, XHTML, XML) sont forcés en téléchargement,
         // jamais affichés dans notre domaine ; tout le reste (PDF, images, zips, bureautique) s'ouvre normalement.
@@ -2192,9 +2222,9 @@ export default {
       m = path.match(/^\/signq\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
         const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
-        if (!q) return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce lien de signature n'existe plus — demandez-en un neuf à votre photographe.</div></div>`), 404);
+        if (!q) return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce lien de signature n'existe plus — demandez-moi un nouveau lien.</div></div>`), 404);
         if (q.signed_at) return html(docQuotePage(q, false));
-        if (q.status === "brouillon") return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce devis n'est pas encore envoyé — votre photographe va vous le transmettre.</div></div>`), 403);
+        if (q.status === "brouillon") return html(layout("Devis", `<div class="wrap" style="padding:3rem"><div class="card center">Ce devis n'est pas encore envoyé — je vais vous le transmettre.</div></div>`), 403);
         const items = parseItems(q.items);
         if (!isPost) {
           return html(layout("Devis à signer", `${docHead("Devis à signer", `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, (q.created || "").slice(0, 10))}
@@ -2231,7 +2261,7 @@ export default {
       m = path.match(/^\/sign\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
         const c = await DB.prepare(`SELECT * FROM contracts WHERE token=?`).bind(m[1]).first();
-        if (!c) return html(layout("Contrat", `<div class="wrap" style="padding:3rem"><div class="card center">Ce lien de signature n'existe plus — demandez-en un neuf à votre photographe.</div></div>`), 404);
+        if (!c) return html(layout("Contrat", `<div class="wrap" style="padding:3rem"><div class="card center">Ce lien de signature n'existe plus — demandez-moi un nouveau lien.</div></div>`), 404);
         if (c.signed_at) return html(docContractPage(c, false));
         if (!isPost) return html(docContractPage(c, true));
         const f = await formFields();
@@ -2256,7 +2286,7 @@ export default {
       }
       if (path === "/galerie") {
         if (!s || s.role === "admin") return redirect("/");
-        if (!s.event) return new Response(layout("Galerie", `<div class="wrap" style="padding:3rem"><div class="card center">Aucune galerie active pour votre compte — contactez votre photographe.</div></div>`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (!s.event) return new Response(layout("Galerie", `<div class="wrap" style="padding:3rem"><div class="card center">Aucune galerie active pour votre compte — contactez-moi.</div></div>`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         return new Response(await galleryPage(s, s.role === "guest" ? "guest" : "client"), { headers: { "Content-Type": "text/html; charset=utf-8" } });
       }
 
