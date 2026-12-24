@@ -137,7 +137,7 @@ a { color: var(--accent-dark); }
 .hero {
   position: relative; min-height: min(88vh, 780px);
   display: flex; align-items: center;
-  background: #201b16 center / cover no-repeat url("../img/hero.webp");
+  background: #201b16 center / cover no-repeat url("https://galerie.pacreation.fr/site-photo/1");
   color: #fff; isolation: isolate;
 }
 .hero::after {
@@ -282,7 +282,7 @@ a { color: var(--accent-dark); }
 .gallery-band {
   background:
     linear-gradient(rgba(38, 30, 22, .78), rgba(38, 30, 22, .78)),
-    var(--bg) center / cover no-repeat url("../img/pa204878.webp");
+    var(--bg) center / cover no-repeat url("https://galerie.pacreation.fr/site-photo/449");
   color: #f5efe6; text-align: center;
 }
 .gallery-band h2 { color: #fff; }

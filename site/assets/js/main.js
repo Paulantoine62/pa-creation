@@ -52,10 +52,12 @@
     document.querySelectorAll(".reveal").forEach(function (el) { el.classList.add("is-visible"); });
   }
 
-  /* --- Lightbox des réalisations --- */
-  var figures = Array.prototype.slice.call(document.querySelectorAll(".masonry figure[data-full]"));
-  if (figures.length) {
-    var box = document.createElement("div");
+  /* --- Lightbox des realisations : fonctionne aussi avec les photos chargees en ligne --- */
+  var box = null, current = 0;
+  function figList() { return Array.prototype.slice.call(document.querySelectorAll(".masonry figure[data-full]")); }
+  function ensureBox() {
+    if (box) return;
+    box = document.createElement("div");
     box.className = "lightbox";
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-modal", "true");
@@ -67,38 +69,37 @@
       '<button class="lightbox__nav lightbox__nav--next" aria-label="Photo suivante">&#10095;</button>' +
       '<p class="lightbox__cap"></p>';
     document.body.appendChild(box);
-
-    var img = box.querySelector("img");
-    var cap = box.querySelector(".lightbox__cap");
-    var current = 0;
-
-    function show(i) {
-      current = (i + figures.length) % figures.length;
-      var f = figures[current];
-      img.src = f.getAttribute("data-full");
-      img.alt = f.querySelector("img").alt;
-      cap.textContent = ""; // pas de legende affichee sur les photos
-      cap.style.display = "none";
-    }
-    function open(i) { show(i); box.classList.add("open"); document.body.style.overflow = "hidden"; }
-    function close() { box.classList.remove("open"); document.body.style.overflow = ""; }
-
-    figures.forEach(function (f, i) {
-      f.setAttribute("tabindex", "0");
-      f.addEventListener("click", function () { open(i); });
-      f.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(i); } });
-    });
     box.querySelector(".lightbox__close").addEventListener("click", close);
     box.querySelector(".lightbox__nav--prev").addEventListener("click", function () { show(current - 1); });
     box.querySelector(".lightbox__nav--next").addEventListener("click", function () { show(current + 1); });
     box.addEventListener("click", function (e) { if (e.target === box) close(); });
     document.addEventListener("keydown", function (e) {
-      if (!box.classList.contains("open")) return;
+      if (!box || !box.classList.contains("open")) return;
       if (e.key === "Escape") close();
       if (e.key === "ArrowLeft") show(current - 1);
       if (e.key === "ArrowRight") show(current + 1);
     });
   }
+  function show(i) {
+    var fs = figList();
+    if (!fs.length) return;
+    current = (i + fs.length) % fs.length;
+    var f = fs[current];
+    var img = box.querySelector("img");
+    var cap = box.querySelector(".lightbox__cap");
+    img.src = f.getAttribute("data-full");
+    img.alt = "";
+    cap.textContent = ""; /* pas de legende affichee sur les photos */
+    cap.style.display = "none";
+  }
+  function open(i) { ensureBox(); show(i); box.classList.add("open"); document.body.style.overflow = "hidden"; }
+  function close() { box.classList.remove("open"); document.body.style.overflow = ""; }
+  document.addEventListener("click", function (e) {
+    var f = e.target && e.target.closest ? e.target.closest(".masonry figure[data-full]") : null;
+    if (!f) return;
+    e.preventDefault();
+    open(figList().indexOf(f));
+  });
 
   /* --- Formulaire de devis : ouvre le logiciel de messagerie (site statique) --- */
   var form = document.getElementById("devis-form");
@@ -278,4 +279,32 @@
       t.removeAttribute("data-alt-keep");
     }
   });
+})();
+
+/* ---------- Galerie des realisations : chargee depuis le stockage en ligne ----------
+   Les photos ne sont plus dans le site : elles viennent de l'espace photographe
+   (galerie.pacreation.fr), dans un ordre mele a chaque visite. ---------- */
+(function () {
+  var gal = document.querySelector(".masonry[data-from]");
+  if (!gal && !document.querySelector(".photo-grid[data-from]")) return;
+  var api = "https://galerie." + "pa" + "creation" + ".fr";
+  var alt0 = "Photographie de mariage par P.A. Creation";
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
+  fetch(api + "/site/portfolio.json", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (!j || !j.photos || !j.photos.length) return;
+    if (gal) {
+      gal.innerHTML = j.photos.map(function (p) {
+        var a = p.a || alt0;
+        return '<figure data-full="' + p.u + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Creation" loading="lazy" decoding="async"></figure>';
+      }).join("");
+    }
+    var grid = document.querySelector(".photo-grid[data-from]");
+    if (grid) {
+      var link = grid.getAttribute("data-link") || "realisations.html";
+      grid.innerHTML = j.photos.slice(0, 8).map(function (p) {
+        var a = p.a || alt0;
+        return '<a href="' + link + '"><img src="' + p.u + '" alt="' + esc(a) + ' — P.A. Creation" loading="lazy" decoding="async"></a>';
+      }).join("");
+    }
+  }).catch(function () { /* hors ligne : rien a afficher */ });
 })();

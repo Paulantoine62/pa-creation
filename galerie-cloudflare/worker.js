@@ -108,6 +108,30 @@ const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat sign
 const WHATS = "33672515268";
 const CONTACT_MAIL = "contact@" + "pa" + "creation" + ".fr";
 const GOGLE_REVIEW = "https://urls.fr/NZ9LFl";
+/* --- Garde-fou stockage en ligne (R2) : plafond gratuit 10 Go, ne jamais payer --- */
+const R2_LIMITE = 10_000_000_000; /* 10 Go */
+let _r2usage = { at: 0, octets: 0 };
+async function r2Octets(BUCKET) {
+  if (Date.now() - _r2usage.at < 300000) return _r2usage.octets; /* cache 5 min */
+  let octets = 0, cursor;
+  try {
+    do {
+      const lst = await BUCKET.list({ limit: 1000, cursor });
+      for (const o of lst.objects) octets += o.size;
+      cursor = lst.truncated ? lst.cursor : undefined;
+    } while (cursor);
+    _r2usage = { at: Date.now(), octets };
+  } catch { /* si list échoue, on garde la dernière valeur connue */ }
+  return _r2usage.octets;
+}
+function goFmt(n) { return (n / 1_000_000_000).toFixed(2).replace(".", ",") + " Go"; }
+async function gardeFouStockage(BUCKET, need) {
+  const used = await r2Octets(BUCKET);
+  if (used + (need || 0) > R2_LIMITE) {
+    return `Attention : stockage en ligne saturé (${goFmt(used)} sur 10 Go, la limite gratuite Cloudflare). Supprime d'abord d'anciennes photos (onglet Site ou galerie) pour libérer de la place — rien ne sera facturé.`;
+  }
+  return null;
+}
 /* les deux prénoms des mariés à partir du nom du dossier (« Sophie & Marc Evrard »), sinon le prénom du compte */
 function prenoms(ev, u) {
   const f = (ev && ev.couple) ? String(ev.couple).split("&").map(x => x.trim().split(/[\s/]+/)[0]).filter(Boolean).slice(0, 2).join(" & ") : "";
@@ -226,6 +250,16 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, photo_id INTEGER NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (user_id, photo_id))`).run(); } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS photo_cats (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, name))`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN album TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN acompte REAL DEFAULT 0`).run(); } catch { }
+  try {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS agenda (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      adate TEXT, client TEXT, lieu TEXT, notes TEXT,
+      tarif REAL DEFAULT 0, acompte REAL DEFAULT 0, borne REAL DEFAULT 0,
+      statut TEXT DEFAULT '', declare REAL DEFAULT 0,
+      event_id INTEGER, source TEXT DEFAULT 'manuel',
+      created TEXT DEFAULT (datetime('now')))`).run();
+  } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS stats_day (d TEXT PRIMARY KEY, hits INTEGER DEFAULT 0)`).run(); } catch { }
   try {
     const noTok = await env.DB.prepare(`SELECT id FROM quotes WHERE token IS NULL`).all();
@@ -428,7 +462,8 @@ html,body{max-width:100%;overflow-x:hidden}
 .covergrid button:hover{border-color:var(--line)}
 .covergrid .on{border-color:var(--acc);box-shadow:0 0 0 2px #fff inset}
 .covergrid img{width:100%;aspect-ratio:3/2;object-fit:cover;display:block}
-.pill{display:inline-block;border-radius:999px;padding:.14rem .8rem;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em}
+.pill{display:inline-block;border-radius:999px;padding:.14rem .8rem;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;background:#efe9df;color:#7a6c58}
+.pill.ok{background:#e8f3e6;color:#2c6e35}
 .pill.pub{background:#e8f3e6;color:#2c6e35}
 .pill.draft{background:#efe9df;color:#7a6c58}
 .btn.danger{background:#b3402e}
@@ -1136,6 +1171,9 @@ async function adminHome() {
   const iso = (dd) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date(Date.now() - dd * 86400000));
   const hit = (dd) => (stats.find(s2 => s2.d === dd) || { hits: 0 }).hits;
   const visitsJour = hit(iso(0)), visits7 = stats.filter(s2 => s2.d >= iso(6)).reduce((a, s2) => a + s2.hits, 0), visits30 = stats.reduce((a, s2) => a + s2.hits, 0);
+  const usedOctets = await r2Octets(BUCKET);
+  const usedPct = Math.round(usedOctets / R2_LIMITE * 100);
+  const usedCouleur = usedPct >= 90 ? "#b3402e" : usedPct >= 75 ? "var(--acc2)" : "var(--ink)";
   const cards = events.results.map(e => `
     <div class="card">
       <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:center;justify-content:space-between">
@@ -1162,7 +1200,9 @@ async function adminHome() {
       <a href="/admin/devis" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${nContratsSigner ? "var(--acc2)" : "var(--ink)"}">${nContratsSigner}</div><span class="muted">contrats en attente de signature</span></a>
       <div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.7rem;font-weight:800;color:var(--ink)">${visitsJour}</div><span class="muted">visites du site aujourd'hui</span></div>
       <div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.7rem;font-weight:800;color:var(--ink)">${visits7}</div><span class="muted">visites 7 jours</span><div class="muted" style="font-size:.78rem">${visits30} sur 30 jours</div></div>
+      <a href="/admin/site" class="card center" style="margin:0;padding:.9rem;text-decoration:none"><div style="font-size:1.7rem;font-weight:800;color:${usedCouleur}">${(usedOctets / 1_000_000_000).toFixed(1).replace(".", ",")} Go</div><span class="muted">stockage en ligne sur 10 Go (${usedPct} %)</span></a>
     </div>
+    ${usedPct >= 75 ? `<div class="card" style="border-left:4px solid ${usedCouleur};margin:0 0 1rem"><b>${usedPct >= 90 ? "Stop — stockage bientôt plein" : "Attention — stockage en ligne à " + usedPct + " %"}</b><div class="muted">${goFmt(usedOctets)} utilisés sur 10 Go (limite gratuite Cloudflare). Au-delà, Cloud facture. Pense à supprimer les vieilles photos des galeries publiées devenues inutiles, ou les anciennes photos du site (onglet Site). Les fichiers restent disponibles en téléchargement chez toi avant suppression.</div></div>` : ""}
     ${(derniersDevis.length || derniersAvis.length) ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem">
       <div>
         <b style="font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">Derniers devis</b>
@@ -1260,8 +1300,170 @@ async function adminAccount(msg, uid) {
 </div>`, { nav: ADMIN_NAV, logout: true });
 }
 
+/* ================= Chiffre d'affaires, agenda des mariages, contacts (admin) ================= */
+/* regle de la maison : un mariage dont le devis est accepte/signe entre dans l'agenda ;
+   s'il a un acompte encaisse, il est « valide » et compte dans le CA de SON annee. */
+async function syncAgenda() {
+  const rows = (await DB.prepare(`SELECT e.id, e.couple, e.wedding_date, e.acompte,
+      (SELECT COALESCE(SUM(q.total),0) FROM quotes q WHERE q.event_id=e.id AND q.status IN ('accepté','signé')) AS totalq,
+      (SELECT COUNT(*) n FROM quotes q WHERE q.event_id=e.id AND q.status IN ('accepté','signé')) AS nq
+    FROM events e WHERE e.wedding_date IS NOT NULL AND e.wedding_date <> ''`).all()).results;
+  for (const ev of rows) {
+    if (!ev.nq) continue;
+    const st = ev.acompte > 0 ? "Validé, acompte reçu" : "Validé — acompte en attente";
+    const ex = await DB.prepare(`SELECT id FROM agenda WHERE event_id=?`).bind(ev.id).first();
+    if (ex) {
+      await DB.prepare(`UPDATE agenda SET adate=?, client=?, tarif=?, acompte=?, statut=? WHERE id=?`)
+        .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, st, ex.id).run();
+    } else {
+      await DB.prepare(`INSERT INTO agenda (adate, client, tarif, acompte, statut, event_id, source) VALUES (?,?,?,?,?,?,'auto')`)
+        .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, st, ev.id).run();
+    }
+  }
+}
+function estValide(ag) {
+  const s = (ag.statut || "").toLowerCase();
+  return /valid/.test(s) || /acompte.*(reçu|recu|encaiss)/.test(s) || /acompte\s*(de\s+)?\d/.test(s);
+}
+const MOIS_COURTS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+
+async function adminCA(msg) {
+  await syncAgenda();
+  const all = (await DB.prepare(`SELECT * FROM agenda ORDER BY adate`).all()).results;
+  const ans = [...new Set(all.map(a => (a.adate || "").slice(0, 4)).filter(y => y))];
+  const nowAns = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date()).slice(0, 4);
+  if (!ans.includes(nowAns)) ans.push(nowAns);
+  ans.sort();
+  const an = /^\d{4}$/.test(String(msg || "")) ? String(msg) : nowAns;
+  const rows = all.filter(a => (a.adate || "").startsWith(an));
+  const valide = rows.filter(estValide);
+  const attente = rows.filter(a => !estValide(a));
+  const ca = valide.reduce((t, a) => t + (+a.tarif || 0), 0);
+  const caBorne = valide.reduce((t, a) => t + (+a.borne || 0), 0);
+  const encaisse = valide.reduce((t, a) => t + (+a.acompte || 0), 0);
+  const declare = rows.reduce((t, a) => t + (+a.declare || 0), 0);
+  const attenteSum = attente.reduce((t, a) => t + (+a.tarif || 0), 0);
+  const parMois = Array.from({ length: 12 }, (_, i) => valide.filter(a => (+((a.adate || "0000-00").slice(5, 7)) - 1) === i).reduce((t, a) => t + (+a.tarif || 0), 0));
+  const maxMois = Math.max(1, ...parMois);
+  const chart = `<div class="muted" style="font-size:.8rem;margin-top:1.2rem"><b style="color:var(--ink)">Chiffre d'affaires valide mois par mois  ${an}</b></div>
+    <div style="display:flex;align-items:flex-end;gap:6px;height:170px;margin-top:.5rem">${parMois.map((v, i) => `
+      <div style="flex:1;text-align:center" title="${v} "><div style="font-size:.7rem;font-weight:700;color:var(--muted);height:1.2rem">${v ? v.toLocaleString("fr-FR") : ""}</div>
+      <div style="background:linear-gradient(180deg,var(--acc),var(--acc2));border-radius:6px 6px 0 0;min-height:3px;height:${Math.round(v / maxMois * 120)}px"></div>
+      <div class="muted" style="font-size:.72rem;margin-top:3px">${MOIS_COURTS[i]}</div></div>`).join("")}</div>`;
+  const parAnnee = ans.map(yy => {
+    const rr = all.filter(a => (a.adate || "").startsWith(yy));
+    const vv = rr.filter(estValide);
+    return { yy, n: vv.length, ca: vv.reduce((t, a) => t + (+a.tarif || 0), 0), att: rr.length - vv.length };
+  });
+  const tile = (big, lab, col) => `<div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.6rem;font-weight:800;color:${col || "var(--ink)"}">${big}</div><span class="muted">${lab}</span></div>`;
+  const pillA = (a) => estValide(a) ? `<span class="pill ok">Validé</span>` : `<span class="pill">En attente</span>`;
+  const table = `<div class="card" style="overflow-x:auto">
+    <table>
+      <tr><th>Date</th><th>Couple / client</th><th>Lieu</th><th>Notes</th><th>Statut</th><th style="text-align:right">Tarif</th><th style="text-align:right">Acompte</th><th style="text-align:right">Borne</th><th style="text-align:right">Reste dû</th><th></th></tr>
+      ${rows.length ? rows.map(a => `<tr>
+        <td style="white-space:nowrap">${a.adate ? new Date(a.adate + "T12:00:00").toLocaleDateString("fr-FR", { day: "2-digit", month: "short", year: "numeric" }) : "—"}</td>
+        <td><b>${esc(a.client || "—")}</b>${a.event_id ? ` <a class="muted" style="font-size:.78rem" href="/admin/event/${a.event_id}">→ galerie</a>` : ""}</td>
+        <td>${esc(a.lieu || "—")}</td>
+        <td class="muted" style="font-size:.82rem;max-width:260px">${esc((a.notes || "").slice(0, 80))}</td>
+        <td>${pillA(a)}${a.source === "auto" ? ` <span class="muted" style="font-size:.7rem">auto</span>` : ""}</td>
+        <td style="text-align:right"><b>${money(+a.tarif || 0)}</b></td>
+        <td style="text-align:right">${money(+a.acompte || 0)}</td>
+        <td style="text-align:right">${+a.borne ? money(+a.borne) : "—"}</td>
+        <td style="text-align:right">${estValide(a) ? money(Math.max(0, (+a.tarif || 0) - (+a.acompte || 0))) : "—"}</td>
+        <td style="white-space:nowrap;text-align:right"><a class="btn ghost small" href="/admin/agenda/${a.id}">Modifier</a> <form style="display:inline" method="post" action="/admin/agenda/${a.id}/delete" onsubmit="return confirm('Supprimer ce mariage de l\'agenda ?')"><button class="btn ghost small">✕</button></form></td>
+      </tr>`).join("") : `<tr><td colspan="10" class="muted center">Aucun mariage en ${an} — ajoute-en un ci-dessous, ou accepte un devis + saisis l'acompte sur la fiche du mariage.</td></tr>`}
+      ${rows.length ? `<tr style="border-top:2px solid var(--acc2)"><td colspan="5"><b>${an}</b> — ${valide.length} mariage(s) validé(s)${attente.length ? `, ${attente.length} en attente` : ""}</td><td style="text-align:right"><b>${money(ca)}</b>${caBorne ? `<br><span class="muted" style="font-size:.78rem">dont bornes ${money(caBorne)}</span>` : ""}</td><td style="text-align:right">${money(encaisse)}</td><td></td><td style="text-align:right"><b>${money(valide.reduce((t, a) => t + Math.max(0, (+a.tarif || 0) - (+a.acompte || 0)), 0))}</b></td><td></td></tr>` : ""}
+    </table></div>`;
+  return layout("Chiffre d'affaires", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:1100px">
+  ${msg && msg !== an ? `<p class="card" style="border-left:4px solid var(--acc2);margin:0 0 1rem">${esc(msg)}</p>` : ""}
+  <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1.2rem">
+    ${ans.map(yy => `<a class="btn ${yy === an ? "" : "ghost"} small" href="/admin/ca/${yy}">${yy}</a>`).join("")}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem">
+    ${tile(money(ca + caBorne), `chiffre d'affaires ${an}`, "var(--acc2)")}
+    ${tile(String(valide.length), "mariage(s) validé(s)")}
+    ${tile(valide.length ? money(Math.round((ca + caBorne) / valide.length)) : "—", "panier moyen")}
+    ${tile(money(encaisse), "acomptes encaissés")}
+    ${tile(money(Math.max(0, ca - encaisse)), "restant à encaisser", ca - encaisse > 0 ? "var(--acc2)" : undefined)}
+    ${tile(attente.length ? attente.length + " · " + money(attenteSum) : "0", "en attente de validation", attente.length ? "var(--acc2)" : undefined)}
+    ${declare ? tile(money(declare), "déclaré à ce jour") : ""}
+  </div>
+  ${chart}
+  <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:flex-end;margin:1.4rem 0 .6rem">
+    <b style="flex:1;min-width:180px">Ajouter un mariage à l'agenda ${an}</b>
+  </div>
+  <form method="post" action="/admin/agenda/new" class="card">
+    <input type="hidden" name="an" value="${an}">
+    <div class="row">
+      <div><label>Date du mariage</label><input name="adate" type="date"></div>
+      <div><label>Couple / client *</label><input name="client" required placeholder="Prénom & Prénom"></div>
+      <div><label>Lieu</label><input name="lieu"></div>
+    </div>
+    <div class="row">
+      <div><label>Tarif (€)</label><input name="tarif" type="number" min="0" step="0.01" value="0"></div>
+      <div><label>Acompte (€)</label><input name="acompte" type="number" min="0" step="0.01" value="0"></div>
+      <div><label>Borne (€)</label><input name="borne" type="number" min="0" step="0.01" value="0"></div>
+      <div><label>Statut</label><input name="statut" placeholder="Devis envoyé, acompte reçu…" value="Devis envoyé"></div>
+    </div>
+    <div><label>Notes</label><input name="notes" placeholder="Formule, options, contacts…"></div>
+    <p style="margin-top:.8rem"><button class="btn">Ajouter</button></p>
+  </form>
+  <div style="margin-top:1.6rem">
+    <b style="font-size:.85rem;letter-spacing:.08em;text-transform:uppercase;color:var(--acc2)">Agenda ${an}</b>
+    ${table}
+  </div>
+  <div class="card" style="margin-top:1.6rem">
+    <b>Toutes les années</b>
+    <table style="margin-top:.5rem"><tr><th>Année</th><th style="text-align:right">Mariages validés</th><th style="text-align:right">Chiffre d'affaires</th><th style="text-align:right">En attente</th><th></th></tr>
+    ${parAnnee.map(p => `<tr${p.yy === an ? ' style="background:rgba(201,151,28,.07)"' : ""}><td><a href="/admin/ca/${p.yy}"><b>${p.yy}</b></a></td><td style="text-align:right">${p.n}</td><td style="text-align:right"><b>${money(p.ca)}</b></td><td style="text-align:right">${p.att}</td><td></td></tr>`).join("")}</table>
+  </div>
+</div>`, { nav: ADMIN_NAV, logout: true });
+}
+
+async function adminContacts(msg) {
+  const leads = (await DB.prepare(`SELECT * FROM leads ORDER BY id DESC`).all()).results;
+  const quotes = (await DB.prepare(`SELECT id, client_name, client_email, client_phone, event_date, venue, status, created FROM quotes ORDER BY id DESC`).all()).results;
+  const parMail = new Map();
+  const put = (c) => { const k = (c.email || c.name || "").toLowerCase().trim(); if (!k) return; const old = parMail.get(k); if (!old || (c.created || "") > (old.created || "")) parMail.set(k, Object.assign(old || {}, c)); else parMail.set(k, Object.assign(c, old, { created: old.created })); };
+  for (const q of quotes) put({ name: q.client_name, email: q.client_email, phone: q.client_phone, ev: q.event_date, place: q.venue, status: q.status, origine: `Devis #${q.id}`, created: q.created, link: `/admin/devis/${q.id}/edit` });
+  for (const l of leads) put({ name: l.name, email: l.email, phone: l.phone, ev: l.ev_date, place: l.place, status: l.status, origine: "Demande du site", created: l.created, link: l.devis_id ? `/admin/devis/${l.devis_id}/edit` : "/admin/demandes", msg: l.msg });
+  const list = [...parMail.values()].sort((a, b) => (b.created || "").localeCompare(a.created || ""));
+  const pillC = (s) => {
+    const low = String(s || "").toLowerCase();
+    const ok = low.includes("accept") || low.includes("sign") || low.includes("valid") || low.includes("archive");
+    return `<span class="pill${ok ? " ok" : ""}">${esc(s || "—")}</span>`;
+  };
+  return layout("Contacts", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:1100px">
+  <p><a href="/admin">← Tableau de bord</a></p>
+  <div class="card" style="border-left:4px solid var(--acc2)">
+    <b>Le carnet d'adresses se remplit tout seul</b>
+    <div class="muted">Chaque demande du site, chaque devis et chaque client creates automatically a card here. You can relance, devis, retrouver les coordonnees — rien a saisir deux fois.</div>
+  </div>
+  <div class="row" style="margin-top:1rem"><input id="q" placeholder="Filtrer — un nom, un mail, une ville…" style="width:100%"></div>
+  <div class="card" style="overflow-x:auto;margin-top:1rem">
+    <table id="ctab">
+      <tr><th>Nom</th><th>Contact</th><th>Événement prévu</th><th>Origine</th><th>Statut</th><th></th></tr>
+      ${list.length ? list.map(c => `<tr>
+        <td><b>${esc(c.name || "—")}</b>${c.place ? `<br><span class="muted" style="font-size:.8rem">${esc(c.place)}</span>` : ""}</td>
+        <td style="font-size:.86rem">${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ""}${c.phone ? `<br><a href="tel:${esc(String(c.phone).replace(/[^0-9+]/g, ""))}">${esc(c.phone)}</a>` : ""}</td>
+        <td style="white-space:nowrap">${c.ev || "—"}</td>
+        <td class="muted" style="font-size:.82rem">${esc(c.origine || "")}</td>
+        <td>${pillC(c.status)}</td>
+        <td style="text-align:right">${c.link ? `<a class="btn ghost small" href="${c.link}">Ouvrir</a>` : ""} ${c.phone ? `<a class="btn ghost small" href="https://wa.me/${String(c.phone || "").replace(/[^0-9]/g, "").replace(/^0/, "33")}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</td>
+      </tr>`).join("") : `<tr><td colspan="6" class="muted center">Aucun contact pour l'instant.</td></tr>`}
+    </table>
+  </div>
+</div>
+<script>
+document.getElementById('q').addEventListener('input',function(){var v=this.value.toLowerCase().trim();
+document.querySelectorAll('#ctab tr').forEach(function(tr,i){if(!i)return;tr.style.display=!v||tr.textContent.toLowerCase().includes(v)?'':'none';});});
+</script>`, { nav: ADMIN_NAV, logout: true });
+}
+
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -1508,7 +1710,7 @@ async function adminSite(msg) {
   const newsRow = await DB.prepare(`SELECT v FROM site_kv WHERE k='news'`).first();
   let news = { fr: "", en: "" };
   try { news = Object.assign(news, JSON.parse(newsRow.v || "{}")); } catch { }
-  const sps = await DB.prepare(`SELECT id, caption, album, created FROM site_photos ORDER BY id DESC LIMIT 60`).all().then(r => r.results);
+  const sps = await DB.prepare(`SELECT id, key, caption, album, created FROM site_photos ORDER BY id DESC LIMIT 400`).all().then(r => r.results);
   const albums = [...new Set(sps.map(p => p.album).filter(Boolean))];
   return layout("Site — éditeur", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:900px">
@@ -1532,7 +1734,7 @@ async function adminSite(msg) {
       <div style="flex:1;min-width:150px"><label>Légende (facultative)</label><input id="spcap" maxlength="80" placeholder="ex : sortie de mairie"></div>
       <div><button type="button" class="btn" id="spbtn">Publier sur le site</button></div>
     </form>
-    ${sps.length ? `<table style="margin-top:1rem"><tr><th>Photo</th><th>Séance / prestation</th><th>Légende</th><th>Ajoutée le</th><th></th></tr>${sps.map(p => `<tr><td><a href="/site-photo/${p.id}" target="_blank" rel="noopener">voir</a></td><td><b>${esc(p.album || "—")}</b></td><td>${esc(p.caption || "—")}</td><td>${esc((p.created || "").slice(0, 16))}</td><td style="text-align:right"><form method="post" action="/admin/site/photos/${p.id}/delete" style="display:inline" onsubmit="return confirm('Retirer cette photo du site ?')"><button class="btn danger small">Retirer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucune photo de portfolio pour l'instant — le site garde sa sélection d'origine.</p>`}
+    ${sps.length ? `<table style="margin-top:1rem"><tr><th>Fichier</th><th>Photo</th><th>Séance / prestation</th><th>Légende</th><th>Ajoutée le</th><th></th></tr>${sps.map(p => `<tr><td style="font-size:.78rem" class="muted">${esc(String(p.key || "").split("/").pop().replace(/^[^-]+-/, ""))}</td><td><a href="/site-photo/${p.id}" target="_blank" rel="noopener">voir</a></td><td><b>${esc(p.album || "—")}</b></td><td>${esc(p.caption || "—")}</td><td>${esc((p.created || "").slice(0, 16))}</td><td style="text-align:right"><form method="post" action="/admin/site/photos/${p.id}/delete" style="display:inline" onsubmit="return confirm('Retirer cette photo du site ?')"><button class="btn danger small">Retirer</button></form></td></tr>`).join("")}</table>` : `<p class="muted">Aucune photo de portfolio pour l'instant — le site garde sa sélection d'origine.</p>`}
   </div>
   <p class="muted">Import automatique depuis Instagram : possible dès que ton compte Instagram sera relié à un compte professionnel Meta — on le configurera ensemble quand tu voudras. En attendant, cet onglet fait le travail en 30 secondes par photo.</p>
 </div>
@@ -1701,6 +1903,7 @@ async function adminEvent(id, q) {
       <div class="row">
         <div><label>Quota sélection « Album » (0 = désactivé)</label><input name="quota_album" type="number" min="0" value="${e.quota_album}"></div>
         <div><label>Quota sélection « Tirages » (0 = désactivé)</label><input name="quota_tirages" type="number" min="0" value="${e.quota_tirages}"></div>
+        <div><label>Acompte encaissé (€)</label><input name="acompte" type="number" min="0" step="0.01" value="${e.acompte || 0}"><span class="muted" style="font-size:.78rem">Devis accepté + acompte &gt; 0 = le mariage entre tout seul dans le chiffre d'affaires de son année</span></div>
       </div>
       <div><label>Message de bienvenue (visible des clients et invités — vide = aucun)</label>
         <textarea name="welcome" rows="3" style="width:100%" placeholder="Ex : Merci pour votre confiance ! Prenez le temps de parcourir ces photos, cochez vos préférées pour l'album et les tirages…">${esc(e.welcome || "")}</textarea></div>
@@ -2105,8 +2308,32 @@ export default {
         const ip = req.headers.get("cf-connecting-ip") || "";
         const recent = await DB.prepare(`SELECT id FROM leads WHERE ip=? AND created > datetime('now','-2 minutes')`).bind(ip).first();
         if (recent) return new Response(JSON.stringify({ ok: true, duplicate: true }), { headers: CORSH });
-        await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, ip) VALUES (?,?,?,?,?,?,?)`)
-          .bind(nom, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) ? mail : null, tel || null, String(f.date || "").slice(0, 10) || null, String(f.lieu || f.place || "").slice(0, 120) || null, String(f.message || f.msg || "").slice(0, 2000) || null, ip).run();
+        const dDate = String(f.date || "").slice(0, 10) || null;
+        const dLieu = String(f.lieu || f.place || "").slice(0, 120) || null;
+        const dMsg = String(f.message || f.msg || "").slice(0, 2000) || null;
+        const ins = await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, ip) VALUES (?,?,?,?,?,?,?)`)
+          .bind(nom, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) ? mail : null, tel || null, dDate, dLieu, dMsg, ip).run();
+        /* alerte e-mail immediate au photographe — la demande est toujours enregistre, le mail ne remplace rien */
+        try {
+          const EMAIL = ENV && ENV.EMAIL;
+          if (EMAIL) {
+            const lignes = [
+              "Nouvelle demande de devis recue sur pacreation.fr",
+              "",
+              "Couple : " + nom,
+              "Telephone : " + (tel || "—"),
+              "E-mail : " + (mail || "—"),
+              "Date du mariage : " + (dDate || "—"),
+              "Lieu : " + (dLieu || "—"),
+              "",
+              "Message :",
+              dMsg || "(vide)",
+              "",
+              "A traiter ici : https://galerie." + "pa" + "creation" + ".fr/admin/demandes (demande #" + (ins.meta && ins.meta.last_row_id ? ins.meta.last_row_id : "?") + ")",
+            ].join("\n");
+            await EMAIL.send(new Message("Nouvelle demande de devis — " + nom, "contact@" + "pa" + "creation" + ".fr", "contact." + "pa" + "creation" + "@gmail.com", lignes));
+          }
+        } catch { /* l'email ne doit jamais faire echouer l'enregistrement */ }
         return new Response(JSON.stringify({ ok: true }), { headers: CORSH });
       }
 
@@ -2447,8 +2674,13 @@ export default {
       /* ---------- Contenu public lu par le site vitrine (pacreation.fr) ---------- */
       m = path.match(/^\/site\/photos\.json$/);
       if (m) {
-        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos ORDER BY id DESC LIMIT 18`).all().then(r => r.results);
+        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos ORDER BY RANDOM() LIMIT 18`).all().then(r => r.results);
         return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || (r.album || "") })) }),
+          { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
+      }
+      if (path === "/site/portfolio.json") {
+        const rows = await DB.prepare(`SELECT id, album FROM site_photos ORDER BY RANDOM()`).all().then(r => r.results);
+        return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), a: r.album || "" })) }),
           { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
       }
       if (path === "/visit.gif") {
@@ -2478,6 +2710,81 @@ export default {
       if (path.startsWith("/admin")) {
         if (!s || s.role !== "admin") return redirect("/");
         if (path === "/admin" || path === "/admin/") return new Response(await adminHome(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
+        if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/leads/import" && isPost) {
+          const d = await req.json();
+          const rows = Array.isArray(d.rows) ? d.rows.slice(0, 500) : [];
+          let n = 0;
+          for (const r of rows) {
+            const nom = String(r.name || "").slice(0, 120);
+            const mail = String(r.email || "").toLowerCase().trim().slice(0, 120);
+            if (!nom && !mail) continue;
+            const ex = mail ? await DB.prepare(`SELECT id FROM leads WHERE lower(email)=?`).bind(mail).first() : null;
+            if (ex) continue;
+            await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, status, created) VALUES (?,?,?,?,?,?,?,?)`)
+              .bind(nom || null, mail || null, String(r.phone || "").slice(0, 30) || null, String(r.ev || "").slice(0, 10) || null,
+                String(r.place || "").slice(0, 120) || null, String(r.msg || "").slice(0, 2000) || null,
+                String(r.status || "archive").slice(0, 20), String(r.created || "").slice(0, 19) || null).run();
+            n++;
+          }
+          return json({ ok: true, inserted: n });
+        }
+        if (path === "/admin/agenda/new" && isPost) {
+          const f = await formFields();
+          if (!f.client) return redirect("/admin/ca");
+          let adate = String(f.adate || "").trim();
+          if (!adate && /^\d{4}$/.test(String(f.an || ""))) adate = f.an + "-06-15";
+          await DB.prepare(`INSERT INTO agenda (adate, client, lieu, notes, tarif, acompte, borne, statut) VALUES (?,?,?,?,?,?,?,?)`)
+            .bind(adate || null, String(f.client).slice(0, 80), String(f.lieu || "").slice(0, 80), String(f.notes || "").slice(0, 300),
+              +f.tarif || 0, +f.acompte || 0, +f.borne || 0, String(f.statut || "").slice(0, 60) || "Devis envoyé").run();
+          return redirect("/admin/ca/" + (String(f.adate || "").slice(0, 4) || String(f.an || "")));
+        }
+        m = path.match(/^\/admin\/agenda\/(\d+)$/);
+        if (m && !isPost) {
+          const ag = await DB.prepare(`SELECT * FROM agenda WHERE id=?`).bind(+m[1]).first();
+          if (!ag) return redirect("/admin/ca");
+          return html(layout("Modifier le mariage", `
+<div class="wrap" style="padding:1.6rem 1rem 3rem;max-width:760px">
+  <p><a href="/admin/ca/${(ag.adate || "").slice(0, 4) || ""}">← Retour à l'agenda</a></p>
+  <div class="card">
+    <h3>${esc(ag.client || "Mariage")} — ${esc(ag.adate || "")}</h3>
+    <form method="post" action="/admin/agenda/${ag.id}">
+      <div class="row">
+        <div><label>Date</label><input name="adate" type="date" value="${esc(ag.adate || "")}"></div>
+        <div><label>Couple / client</label><input name="client" value="${esc(ag.client || "")}" required></div>
+        <div><label>Lieu</label><input name="lieu" value="${esc(ag.lieu || "")}"></div>
+      </div>
+      <div class="row">
+        <div><label>Tarif (€)</label><input name="tarif" type="number" min="0" step="0.01" value="${ag.tarif || 0}"></div>
+        <div><label>Acompte (€)</label><input name="acompte" type="number" min="0" step="0.01" value="${ag.acompte || 0}"></div>
+        <div><label>Borne (€)</label><input name="borne" type="number" min="0" step="0.01" value="${ag.borne || 0}"></div>
+      </div>
+      <div class="row">
+        <div><label>Statut</label><input name="statut" value="${esc(ag.statut || "")}" placeholder="Validé, acompte reçu…"></div>
+        <div><label>Déclaré (€)</label><input name="declare" type="number" min="0" step="0.01" value="${ag.declare || 0}"></div>
+      </div>
+      <div><label>Notes</label><textarea name="notes" rows="3" style="width:100%">${esc(ag.notes || "")}</textarea></div>
+      <p class="muted" style="font-size:.8rem">Un mariage qui vient tout seul de la galerie (mention « auto ») garde son lien avec la galerie : le tarif suit le devis accepté, l'acompte suit la fiche du mariage. Tu peux quand même ajuster le statut, la borne et les notes ici.</p>
+      <p style="margin-top:.8rem"><button class="btn">Enregistrer</button></p>
+    </form>
+  </div>
+</div>`, { nav: ADMIN_NAV, logout: true }));
+        }
+        m = path.match(/^\/admin\/agenda\/(\d+)$/);
+        if (m && isPost) {
+          const f = await formFields();
+          await DB.prepare(`UPDATE agenda SET adate=?, client=?, lieu=?, notes=?, tarif=?, acompte=?, borne=?, statut=?, declare=? WHERE id=?`)
+            .bind(String(f.adate || "").trim() || null, String(f.client || "").slice(0, 80), String(f.lieu || "").slice(0, 80), String(f.notes || "").slice(0, 500),
+              +f.tarif || 0, +f.acompte || 0, +f.borne || 0, String(f.statut || "").slice(0, 60), +f.declare || 0, +m[1]).run();
+          return redirect("/admin/ca");
+        }
+        m = path.match(/^\/admin\/agenda\/(\d+)\/delete$/);
+        if (m && isPost) {
+          await DB.prepare(`DELETE FROM agenda WHERE id=?`).bind(+m[1]).run();
+          return redirect("/admin/ca");
+        }
         if (path === "/admin/users") {
           const np = url.searchParams.get("np");
           const nm = url.searchParams.get("email");
@@ -2546,8 +2853,8 @@ export default {
         m = path.match(/^\/admin\/event\/(\d+)\/save$/);
         if (m && isPost) {
           const f = await formFields();
-          await DB.prepare(`UPDATE events SET couple=?, wedding_date=?, quota_album=?, quota_tirages=?, guest_code=NULLIF(?,''), guest_download=?, client_download=?, active=?, welcome=NULLIF(?,'') WHERE id=?`)
-            .bind(f.couple, f.wedding_date || null, +f.quota_album || 0, +f.quota_tirages || 0, String(f.guest_code || "").trim().toUpperCase(), +f.guest_download, +f.client_download, +f.active, String(f.welcome || "").trim(), +m[1]).run();
+          await DB.prepare(`UPDATE events SET couple=?, wedding_date=?, quota_album=?, quota_tirages=?, acompte=?, guest_code=NULLIF(?,''), guest_download=?, client_download=?, active=?, welcome=NULLIF(?,'') WHERE id=?`)
+            .bind(f.couple, f.wedding_date || null, +f.quota_album || 0, +f.quota_tirages || 0, +f.acompte || 0, String(f.guest_code || "").trim().toUpperCase(), +f.guest_download, +f.client_download, +f.active, String(f.welcome || "").trim(), +m[1]).run();
           return redirect(`/admin/event/${m[1]}?saved`);
         }
         m = path.match(/^\/admin\/event\/(\d+)\/reset-code$/);
@@ -2569,6 +2876,8 @@ export default {
           const fd = await req.formData();
           const kind = fd.get("kind") === "original" ? "original" : "preview";
           const files = fd.getAll("files").filter(f => f instanceof File);
+          const garde = await gardeFouStockage(BUCKET, files.reduce((a, f) => a + f.size, 0));
+          if (garde) return new Response(garde, { status: 507 });
           let done = 0;
           for (const f of files) {
             const base = f.name.replace(/\.[^.]+$/, "").trim();
@@ -2812,6 +3121,8 @@ export default {
           const album = String(fd.get("album") || "").trim().replace(/\s+/g, " ").slice(0, 80);
           if (!file || !file.size) return new Response("Aucun fichier", { status: 400 });
           if (file.size > 5 * 1024 * 1024) return new Response("Photo trop volumineuse (5 Mo max)", { status: 400 });
+          const garde = await gardeFouStockage(BUCKET, file.size);
+          if (garde) return new Response(garde, { status: 507 });
           const ctype = String(file.type || "");
           if (!/^image\/(jpeg|jpg|png|webp)$/i.test(ctype)) return new Response("Format non accepté — utilisez JPEG, PNG ou WebP", { status: 400 });
           const safe = (String(file.name || "photo").replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 40) || "photo");

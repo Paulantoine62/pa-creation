@@ -28,3 +28,8 @@ ADMIN_EMAIL = "contact.pacreation@gmail.com"
 # --- Secrets (ne JAMAIS les mettre dans ce fichier) ---
 #   wrangler secret put SESSION_SECRET        -> longue chaîne aléatoire (mot de passe long)
 #   wrangler secret put ADMIN_INIT_PASSWORD   -> mot de passe initial du compte photographe
+
+# --- Envoi d'e-mails (alertes demandes de devis vers la boite du photographe) ---
+[[send_email]]
+name = "EMAIL"
+remote = true
