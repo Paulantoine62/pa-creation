@@ -2499,11 +2499,8 @@ async function adminEvent(id, q) {
     </script>
     <form id="upform" enctype="multipart/form-data">
       <div class="row">
-        <div><label>1 — Que veux-tu envoyer ?</label>
-          <select name="kind" id="upkind">
-            <option value="original" selected>Des ORIGINAUX — fichiers complets en qualité maximale (par défaut : vos clients cherchent la qualité)</option>
-            <option value="preview">Des APERÇUS — fichiers légers pour une pré-sélection avant retouches (WebP/JPEG ≈ 200-400 Ko)</option>
-          </select></div>
+        <div><label>1 — Photos à envoyer</label>
+          <p style="margin:0" class="muted">Originaux en qualité maximale — c'est la seule option, et la bonne pour vos clients.</p></div>
         <div><label>2 — Sélectionne les photos (PC ou téléphone)</label>
           <input id="upfiles" type="file" name="files" multiple accept="image/*" style="display:none">
           <p style="margin:0"><label for="upfiles" class="btn ghost" id="uppick" style="cursor:pointer;display:inline-block">Choisir des photos sur cet appareil</label></p>
@@ -2644,7 +2641,7 @@ async function adminEvent(id, q) {
   document.getElementById('upbtn').onclick=async()=>{
     const files=inp.files;
     if(!files.length){toast('Aucune photo sélectionnée — utilise d\\'abord le bouton « Choisir des photos sur cet appareil »');document.getElementById('uppick').scrollIntoView({behavior:'smooth',block:'center'});return}
-    const fd=new FormData();fd.append('kind',document.getElementById('upkind').value);
+    const fd=new FormData();fd.append('kind','original');
     for(const f of files)fd.append('files',f);
     const xhr=new XMLHttpRequest();
     document.getElementById('upmsg').textContent='Envoi en cours… ne quitte pas la page';
@@ -3376,7 +3373,7 @@ export default {
         if (m && isPost) {
           const evId = +m[1];
           const fd = await req.formData();
-          const kind = fd.get("kind") === "original" ? "original" : "preview";
+          const kind = "original";
           const files = fd.getAll("files").filter(f => f instanceof File);
           const garde = await gardeFouStockage(BUCKET, files.reduce((a, f) => a + f.size, 0));
           if (garde) return new Response(garde, { status: 507 });
