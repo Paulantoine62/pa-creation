@@ -33,3 +33,7 @@ ADMIN_EMAIL = "contact.pacreation@gmail.com"
 [[send_email]]
 name = "EMAIL"
 remote = true
+
+[triggers]
+crons = ["25 8,13,17 * * *"]
+

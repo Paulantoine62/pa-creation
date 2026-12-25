@@ -252,6 +252,8 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN album TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN acompte REAL DEFAULT 0`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN visible INTEGER DEFAULT 1`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN relance1 TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN relance2 TEXT`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE site_photos SET album = replace(album, char(157), char(45)) WHERE album LIKE '%' || char(157) || '%'`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE agenda SET notes = replace(notes, char(157), char(45)) WHERE notes LIKE '%' || char(157) || '%'`).run(); } catch { }
   try {
@@ -1411,7 +1413,32 @@ async function adminCA(msg) {
     const vv = rr.filter(estValide);
     return { yy, n: vv.length, ca: vv.reduce((t, a) => t + (+a.tarif || 0), 0), att: rr.length - vv.length };
   });
-  const tile = (big, lab, col) => `<div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.6rem;font-weight:800;color:${col || "var(--ink)"}">${big}</div><span class="muted">${lab}</span></div>`;
+  const chartAnnees = (() => {
+    const W = 640, H = 220, top = 30, bot = 38, pad = 12;
+    const nY = Math.max(parAnnee.length, 1);
+    const slot = (W - pad * 2) / nY;
+    const maxCa = Math.max(1, ...parAnnee.map(a => a.ca));
+    const maxN = Math.max(1, ...parAnnee.map(a => a.n));
+    const bh = H - top - bot;
+    let bars = "", pts = [], labels = "";
+    parAnnee.forEach((a, i) => {
+      const cx = pad + slot * i + slot / 2;
+      const h = Math.max(2, Math.round(a.ca / maxCa * bh));
+      const y = top + bh - h;
+      bars += `<rect x="${(cx - slot * .28).toFixed(1)}" y="${y}" width="${(slot * .56).toFixed(1)}" height="${h}" rx="4" fill="var(--acc,#c9a35c)"></rect>`;
+      bars += `<text x="${cx}" y="${y - 6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink,#241f1a)">${a.ca >= 1000 ? (a.ca / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " k€" : Math.round(a.ca) + " €"}</text>`;
+      const ny = top + bh - (a.n ? Math.max(4, a.n / maxN * bh) : 0);
+      pts.push([cx, ny]);
+      labels += `<text x="${cx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#8a7f70">${a.yy}</text>`;
+    });
+    const line = pts.map(q => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(" ");
+    const dots = pts.map((q, i) => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="4.5" fill="#241f1a"></circle><text x="${q[0].toFixed(1)}" y="${(q[1] - 10).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#241f1a">${parAnnee[i].n}</text>`).join("");
+    return `<div class="muted" style="font-size:.8rem;margin-top:1.4rem"><b style="color:var(--ink)">Évolution du chiffre d'affaires (barres dorées) et du nombre de prestations (ligne)</b></div>
+    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:.4rem" role="img" aria-label="Évolution annuelle du chiffre d'affaires et du nombre de prestations">
+      ${bars}<polyline points="${line}" fill="none" stroke="#241f1a" stroke-width="2" stroke-dasharray="4 3"></polyline>${dots}${labels}
+    </svg>`;
+  })();
+    const tile = (big, lab, col) => `<div class="card center" style="margin:0;padding:.9rem"><div style="font-size:1.6rem;font-weight:800;color:${col || "var(--ink)"}">${big}</div><span class="muted">${lab}</span></div>`;
   const pillA = (a) => estValide(a) ? `<span class="pill ok">Validé</span>` : `<span class="pill">En attente</span>`;
   const table = `<div class="card" style="overflow-x:auto">
     <table>
@@ -1445,7 +1472,7 @@ async function adminCA(msg) {
     ${tile(attente.length ? attente.length + " · " + money(attenteSum) : "0", "en attente de validation", attente.length ? "var(--acc2)" : undefined)}
     ${declare ? tile(money(declare), "déclaré à ce jour") : ""}
   </div>
-  ${chart}
+  ${chart}${chartAnnees}
   <div style="display:flex;gap:.8rem;flex-wrap:wrap;align-items:flex-end;margin:1.4rem 0 .6rem">
     <b style="flex:1;min-width:180px">Ajouter un mariage à l'agenda ${an}</b>
   </div>
@@ -1516,6 +1543,40 @@ async function adminContacts(msg) {
 document.getElementById('q').addEventListener('input',function(){var v=this.value.toLowerCase().trim();
 document.querySelectorAll('#ctab tr').forEach(function(tr,i){if(!i)return;tr.style.display=!v||tr.textContent.toLowerCase().includes(v)?'':'none';});});
 </script>`, { nav: ADMIN_NAV, logout: true });
+}
+
+/* ---- Relances automatiques des devis envoyes (J+4 puis J+12) ---- */
+async function relancerDevis(dryRun) {
+  const rows = (await DB.prepare(`SELECT q.*, (SELECT COUNT(*) FROM contracts c WHERE c.quote_id = q.id AND c.signed_at IS NOT NULL) AS signe FROM quotes q WHERE lower(q.status) LIKE '%envoy%' AND signe = 0 AND (q.relance1 IS NULL OR q.relance2 IS NULL) AND julianday('now') - julianday(q.created) >= 4 AND julianday('now') - julianday(q.created) <= 60 ORDER BY q.id DESC LIMIT 60`).all()).results;
+  const EMAIL = ENV && ENV.EMAIL;
+  const domA = "pa" + "creation";
+  const rapport = [];
+  for (const q of rows) {
+    const ageJ = (Date.now() - new Date(String(q.created || "").replace(" ", "T") + "Z").getTime()) / 86400000;
+    const prenom = String(q.client_name || q.client_email || "vous").split(/[@\s._-]/)[0];
+    const ref = quoteRef(q);
+    let etape = 0, sujet = "", texte = "";
+    if (!q.relance1 && ageJ >= 4) {
+      etape = 1;
+      sujet = "Votre devis " + ref + " — puis-je vous aider ?";
+      texte = "Bonjour " + prenom + ",\n\nJe reviens vers vous à propos du devis " + ref + " que je vous ai fait parvenir : il a peut-être été noyé dans le flot de vos mails.\n\nJe reste disponible par retour de mail ou au 06 72 51 52 68 pour en parler, ajuster une prestation ou répondre à vos questions.\n\nBien cordialement,\nPaul — P.A. Création\nPhotographe mariage & drone · www." + domA + ".fr";
+    } else if (q.relance1 && !q.relance2 && ageJ >= 12) {
+      etape = 2;
+      sujet = "Votre devis " + ref + " — je garde votre date ?";
+      texte = "Bonjour " + prenom + ",\n\nDernier petit message au sujet de votre devis " + ref + ". Les belles dates se remplissent vite et j'aimerais réserver la vôtre en priorité.\n\nSi votre projet a évolué entre-temps, on remanie le devis ensemble, sans aucune gêne. Et si vous avez finalement fait un autre choix, un simple mot suffit — je n'en voudrai à personne.\n\nÀ très vite je l'espère,\nPaul — P.A. Création\n06 72 51 52 68 · www." + domA + ".fr";
+    }
+    if (!etape) continue;
+    const item = { id: q.id, ref, email: q.client_email, age: Math.round(ageJ), etape, envoye: false };
+    if (!dryRun && EMAIL && q.client_email && !/exemple\./i.test(q.client_email)) {
+      try {
+        await EMAIL.send({ to: q.client_email, from: "contact@" + domA + ".fr", subject: sujet, text: texte });
+        await DB.prepare(`UPDATE quotes SET relance${etape} = datetime('now') WHERE id = ?`).bind(q.id).run();
+        item.envoye = true;
+      } catch (e) { item.erreur = String(e.message || e).slice(0, 120); }
+    }
+    rapport.push(item);
+  }
+  return rapport;
 }
 
 /* ================= Réseaux sociaux (admin) ================= */
@@ -2639,6 +2700,9 @@ async function zipResponse(entries, zipName) {
 /* ================= Handler ================= */
 
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil((async () => { bindEnv(env); await ensureDb(env); await relancerDevis(false); })());
+  },
   async fetch(req, env, ctx) {
     bindEnv(env);
     await ensureDb(env);
@@ -3096,6 +3160,7 @@ export default {
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
         if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/relances-test") return new Response(JSON.stringify(await relancerDevis(true), null, 1), { headers: { "Content-Type": "application/json" } });
         if (path === "/admin/reseaux") return html(await adminReseaux(url));
         if (path === "/admin/reseaux/nouveau") {
           if (isPost) {
