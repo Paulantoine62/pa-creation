@@ -249,6 +249,7 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN facture_demandee TEXT`).run(); } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, photo_id INTEGER NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (user_id, photo_id))`).run(); } catch { }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS photo_cats (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL, name TEXT NOT NULL, created TEXT DEFAULT (datetime('now')), UNIQUE (event_id, name))`).run(); } catch { }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS cat_models (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, cats TEXT NOT NULL, created TEXT DEFAULT (datetime('now')))`)  .run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN album TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN acompte REAL DEFAULT 0`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN visible INTEGER DEFAULT 1`).run(); } catch { }
@@ -2311,6 +2312,7 @@ async function adminEvent(id, q) {
   const code = e.guest_code || rnd(6).toUpperCase();
   const cellHtml = p => `<div class="pcell" data-id="${p.id}" data-cat="${esc(p.categorie || "")}"><label class="pch"><input type="checkbox"></label>${p.preview_key ? `<form method="post" action="/admin/event/${id}/cover" class="covform"><button name="photoId" value="${p.id}" class="covflag${e.cover_photo_id === p.id ? " on" : ""}" title="${e.cover_photo_id === p.id ? "Photo de couverture actuelle — cliquer pour l'enlever" : "Choisir cette photo comme couverture"}">UNE</button></form>` : ""}${p.preview_key ? `<img loading="lazy" src="/p/${p.id}/preview" alt="">` : `<div style="aspect-ratio:3/2;display:flex;align-items:center;justify-content:center;font-size:.7rem;line-height:1.3" class="muted">aperçu à envoyer</div>`}</div>`;
   const customCats = (await DB.prepare(`SELECT name FROM photo_cats WHERE event_id=? ORDER BY id`).bind(id).all()).results.map(r => r.name);
+  const catModels = (await DB.prepare(`SELECT id, name, cats FROM cat_models ORDER BY name`).all()).results.map(mm => { let n = 0; try { n = JSON.parse(mm.cats || "[]").length; } catch { } return { id: mm.id, name: mm.name, n }; });
   const allCats = PHOTO_CATS.concat(customCats.filter(c => PHOTO_CATS.indexOf(c) === -1));
   const catList = allCats.slice();
   photos.forEach(p => { const c = p.categorie; if (c && catList.indexOf(c) === -1) catList.push(c); });
@@ -2395,6 +2397,15 @@ async function adminEvent(id, q) {
       ${allCats.map(c => `<button type="button" class="chip-cat" data-cat="${esc(c)}" title="Cliquer = classer la sélection ici · ou glisser-déposer les photos dessus">${esc(c)} <span class="cc">${photos.filter(p => (p.categorie || "") === c).length}</span>${customCats.indexOf(c) !== -1 ? `<span class="ccx" data-n="${esc(c)}" title="Supprimer cette catégorie perso">✕</span>` : ""}</button>`).join("")}
       <button type="button" class="chip-cat" data-cat="" title="Retirer la catégorie">— Sans catégorie <span class="cc">${photos.filter(p => !p.categorie).length}</span></button>
       <span style="display:inline-flex;gap:.3rem;align-items:center;margin-left:.4rem"><input id="newcat" maxlength="30" placeholder="Nouvelle catégorie (ex : Feu d'artifice)" style="padding:.4rem .6rem;border:1.5px solid var(--line);border-radius:999px;font:inherit;font-size:.78rem;width:230px"><button type="button" class="btn small" id="addcatbtn">+ Créer</button></span>
+      <span style="display:inline-flex;gap:.3rem;align-items:center;margin-left:.6rem;flex-wrap:wrap">
+        <button type="button" class="btn small ghost" id="savemodelbtn" title="Enregistrer les catégories perso de ce mariage comme modèle réutilisable" ${customCats.length ? "" : "disabled"}>Enregistrer comme modèle</button>
+        <select id="modelsel" style="padding:.4rem .5rem;border:1.5px solid var(--line);border-radius:999px;font:inherit;font-size:.78rem;max-width:230px">
+          <option value="">— modèle enregistré —</option>
+          ${catModels.map(mm => `<option value="${mm.id}">${esc(mm.name)} (${mm.n} catégories)</option>`).join("")}
+        </select>
+        <button type="button" class="btn small ghost" id="applymodelbtn">Appliquer</button>
+        <button type="button" class="btn small ghost" id="delmodelbtn" title="Supprimer le modèle sélectionné">supprimer le modèle</button>
+      </span>
     </div>
     <div class="selbar" id="selbar" style="display:none">
       <b><span id="selcount">0</span> photo(s) sélectionnée(s)</b>
@@ -2480,6 +2491,25 @@ async function adminEvent(id, q) {
         });
       })(ccx[xi]);
       var ab = document.getElementById('addcatbtn');
+      var sm = document.getElementById('savemodelbtn');
+      if (sm) sm.onclick = function () {
+        var nom = prompt("Nom du modèle (ex : Classique mariage) :");
+        if (!nom) return;
+        post('/admin/catmodels/save', { name: nom, cats: JSON.stringify(${JSON.stringify(customCats)}) }).then(function () { toast("Modèle enregistré"); location.reload(); }).catch(function (er) { toast(er.message); });
+      };
+      var am = document.getElementById('applymodelbtn');
+      if (am) am.onclick = function () {
+        var v = document.getElementById('modelsel').value;
+        if (!v) { toast("Choisissez un modèle dans la liste"); return; }
+        post('/admin/catmodels/' + v + '/apply', { event_id: ${id} }).then(function () { toast("Catégories ajoutées à ce mariage"); location.reload(); }).catch(function (er) { toast(er.message); });
+      };
+      var dm = document.getElementById('delmodelbtn');
+      if (dm) dm.onclick = function () {
+        var v = document.getElementById('modelsel').value;
+        if (!v) { toast("Choisissez un modèle dans la liste"); return; }
+        if (!confirm("Supprimer ce modèle ?")) return;
+        post('/admin/catmodels/' + v + '/delete', {}).then(function () { toast("Modèle supprimé"); location.reload(); }).catch(function (er) { toast(er.message); });
+      };
       function addCat() {
         var inp = document.getElementById('newcat'); var v = (inp.value || '').trim();
         if (!v) { toast('Tapez d\\'abord un nom de catégorie'); return; }
@@ -3157,6 +3187,32 @@ export default {
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
         if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/catmodels/save" && isPost) {
+          const d2 = await req.json();
+          const nm = String(d2.name || "").trim().slice(0, 40);
+          let cs = Array.isArray(d2.cats) ? d2.cats : [];
+          if (!Array.isArray(d2.cats)) { try { cs = JSON.parse(String(d2.cats || "[]")); } catch { } }
+          cs = cs.filter(c => typeof c === "string" && c.trim()).map(c => c.trim().slice(0, 30)).slice(0, 12);
+          if (!nm || !cs.length) return new Response("Nom ou catégories manquants", { status: 400 });
+          await DB.prepare(`INSERT INTO cat_models (name, cats) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET cats=excluded.cats`).bind(nm, JSON.stringify(cs)).run();
+          return json({ ok: true });
+        }
+        m = path.match(/^\/admin\/catmodels\/(\d+)\/apply$/);
+        if (m && isPost) {
+          const d2 = await req.json();
+          const evId = +d2.event_id;
+          const mo = await DB.prepare(`SELECT * FROM cat_models WHERE id=?`).bind(+m[1]).first();
+          if (!mo || !evId) return json({ error: "Introuvable" }, 404);
+          let cs = []; try { cs = JSON.parse(mo.cats || "[]"); } catch { }
+          for (const c of cs) {
+            const low = String(c).toLowerCase();
+            const ex = await DB.prepare(`SELECT id FROM photo_cats WHERE event_id=? AND lower(name)=?`).bind(evId, low).first();
+            if (!ex) await DB.prepare(`INSERT INTO photo_cats (event_id, name) VALUES (?,?)`).bind(evId, String(c)).run();
+          }
+          return json({ ok: true });
+        }
+        m = path.match(/^\/admin\/catmodels\/(\d+)\/delete$/);
+        if (m && isPost) { await DB.prepare(`DELETE FROM cat_models WHERE id=?`).bind(+m[1]).run(); return json({ ok: true }); }
         if (path === "/admin/relances-test") return new Response(JSON.stringify(await relancerDevis(true), null, 1), { headers: { "Content-Type": "application/json" } });
         if (path === "/admin/reseaux") return html(await adminReseaux(url));
         if (path === "/admin/reseaux/nouveau") {
