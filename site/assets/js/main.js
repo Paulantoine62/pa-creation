@@ -168,7 +168,9 @@
     '<a class="fab fab--tel" href="tel:+33672515268" title="Appeler le 06 72 51 52 68" aria-label="Appeler le 06 72 51 52 68">' +
     '<svg viewBox="0 0 24 24" width="21" height="21" fill="#fff" aria-hidden="true"><path d="M6.6 10.8a15.6 15.6 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.2.4 2.4.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.8 21 3 13.2 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.4 0 .8-.2 1l-2.3 2.2z"/></svg></a>' +
     '<a class="fab fab--sms" href="sms:+33672515268" title="Envoyer un SMS au 06 72 51 52 68" aria-label="Envoyer un SMS au 06 72 51 52 68">' +
-    '<svg viewBox="0 0 24 24" width="21" height="21" fill="#fff" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.7 1.4 5 3.7 6.6-.2.9-.8 2.3-2 3.4 2.5-.2 4.4-1.2 5.5-2 .9.2 1.8.3 2.8.3 5.5 0 10-3.9 10-8.7S17.5 3 12 3z"/></svg></a>';
+    '<svg viewBox="0 0 24 24" width="21" height="21" fill="#fff" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.7 1.4 5 3.7 6.6-.2.9-.8 2.3-2 3.4 2.5-.2 4.4-1.2 5.5-2 .9.2 1.8.3 2.8.3 5.5 0 10-3.9 10-8.7S17.5 3 12 3z"/></svg></a>' +
+    '<a class="fab fab--mail" href="mailto:contact@' + 'pa' + 'creation.fr" title="Écrire à contact@' + 'pa' + 'creation.fr" aria-label="Envoyer un e-mail à contact@' + 'pa' + 'creation.fr">' +
+    '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5 12 13l8.5-6.5"/></svg></a>';
   document.body.appendChild(stack);
 })();
 

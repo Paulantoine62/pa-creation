@@ -464,6 +464,7 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: 86px; }
 .fab--ig { background: #c13584; }
 .fab--tel { background: var(--ink); }
 .fab--sms { background: var(--accent); }
+.fab--mail { background: #3f5a7d; }
 @media (max-width: 640px) {
   .site-header__inner { min-height: 62px; }
   .brand img { width: 38px; height: 38px; }
