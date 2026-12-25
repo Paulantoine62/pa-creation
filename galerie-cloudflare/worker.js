@@ -92,16 +92,15 @@ const INIT_SQL = [
 /* Catalogue maison (aligné sur la page tarifs du site) — sert aux devis & factures */
 const CATALOG = [
   { g: "Formules", items: [
-    { l: "Formule Classique — préparatifs & mairie, cérémonie, photos de couple & de groupe, cocktail, galerie en ligne, déplacement jusqu'à 50 km offert", p: 995 },
-    { l: "Formule GOLD — tout la Classique + photo de groupe au drone offerte + soirée jusqu'à la pièce montée, galerie en ligne, déplacement jusqu'à 50 km offert", p: 1495 },
+    { l: "Formule Classique — préparatifs & mairie, cérémonie, photos de couple & de groupe, cocktail, galerie HD en ligne, déplacement jusqu'à 50 km offert", p: 995 },
+    { l: "Formule GOLD — tout la Classique + photo de groupe au drone offerte + soirée jusqu'à la pièce montée, galerie HD en ligne, déplacement jusqu'à 50 km offert", p: 1495 },
   ] },
   { g: "Options", items: [
     { l: "Borne photo — 400 tirages (avec La Box à Souvenirs)", p: 350 },
     { l: "Borne photo seule (jusqu'à 400 tirages)", p: 250 },
     { l: "Séance photo de couple (1 h)", p: 150 },
-    { l: "Toutes les photos en haute définition dans la galerie", p: 200 },
     { l: "Heure supplémentaire le jour J", p: 100 },
-    { l: "Déplacement au-delà de 50 km (par km)", p: 0.4 },
+    { l: "Supplément kilométrique (au-delà de 50 km offerts)", p: 0.4 },
   ] },
 ];
 const STEP_DEFS = [["devis", "Devis & réservations"], ["contrat", "Contrat signé"], ["acompte", "Acompte reçu"], ["jourj", "Journée du mariage"], ["galerie", "Galerie livrée"], ["avis", "Votre avis"]];
@@ -161,7 +160,7 @@ function parseItems(j) { try { const a = JSON.parse(j || "[]"); return Array.isA
 function itemsTotal(items) { return items.reduce((s, x) => s + x.q * x.p, 0); }
 /* lignes calculées depuis le formulaire express (formules, options, km) — identique à la création et à la modification */
 function expressItems(f) {
-  const kmLine = CATALOG[1].items[5].l;
+  const kmLine = CATALOG[1].items[4].l;
   // regle d'or : des que Paul a des lignes sous les yeux (createur), CE SONT SES PRIX QUI COMPTENT,
   // meme s'il a coche une formule — la formule n'est qu'un point de depart (geste commercial possible).
   const manual = parseItems(f.items).filter(x => x.l !== kmLine);
@@ -173,12 +172,12 @@ function expressItems(f) {
     const fo = CATALOG[0].items[f.express === "gold" ? 1 : 0];
     items.push({ l: fo.l, q: 1, p: fo.p });
     const addOpt = (key, idx) => { if (f[key]) { const it = CATALOG[1].items[idx]; items.push({ l: it.l, q: 1, p: it.p }); } };
-    addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hd", 3); addOpt("opt_hsup", 4);
+    addOpt("opt_borne", 0); addOpt("opt_bornes", 1); addOpt("opt_seance", 2); addOpt("opt_hsup", 3);
   } else {
     items = [];
   }
   const km = Math.max(0, Math.min(2000, +f.km || 0));
-  if (km > 0) { const it = CATALOG[1].items[5]; items.push({ l: it.l, q: km, p: it.p }); }
+  if (km > 0) { const it = CATALOG[1].items[4]; items.push({ l: it.l, q: km, p: it.p }); }
   return items;
 }
 function remiseFrom(f) { return Math.min(90, Math.max(0, +f.remise || 0)); }
@@ -789,6 +788,7 @@ function docQuotePage(q, isAdmin, conId, accLink) {
   const fin = applyRemise(sub, remise);
   const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
   const urlSign = ORIGIN + "/signq/" + (q.token || "");
+  const mailHref = "mailto:" + String(q.client_email || "").trim() + "?subject=" + encodeURIComponent("Devis " + ref + " — PA Creation") + "&body=" + encodeURIComponent("Bonjour " + String(q.client_name || "").trim() + ",\n\nVoici votre devis " + ref + " d'un montant de " + money(fin) + ".\n\nPour le valider, ouvrez ce lien puis tapez votre nom en bas de page (signature électronique, 30 secondes) :\n" + urlSign + "\n\nDevis valable 30 jours. Toute l'équipe vous remercie de sa confiance.\n\nBien à vous,\nPaul — PA Creation");
   const remiseLine = remise > 0 ? `<p style="text-align:right;margin:.3rem 0;color:#7a5a1e">Remise accordée : <b>${String(remise).replace(".", ",")} %</b> (− ${money(sub - fin)})</p>` : "";
   const accBox = isAdmin && accLink ? `<div class="no-print" style="margin-top:1.2rem;background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:1rem"><b>Accès à l'espace client — à transmettre (le client choisit lui-même son mot de passe) :</b>
     <p style="margin:.5rem 0;word-break:break-all"><code>${esc(accLink)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(accLink)}');toast('Lien copié')">Copier</button></p>
@@ -796,7 +796,7 @@ function docQuotePage(q, isAdmin, conId, accLink) {
   const signBlock = q.signed_at ? `<div style="border:1.5px dashed #cbbfae;border-radius:8px;padding:.9rem 1.2rem;margin-top:1.2rem;text-align:center"><b>Bon pour accord</b><br><span style="font-family:Georgia,serif;font-size:1.1rem">${esc(q.signed_name)}</span><br><span class="muted" style="font-size:.75rem">signé électroniquement le ${esc((q.signed_at || "").slice(0, 16))}</span></div>` : "";
   const shareBox = isAdmin && !q.signed_at && q.token ? `<div class="no-print" style="margin-top:1.2rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature du devis à transmettre :</b>
     <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
-    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre devis à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small ghost" href="/signq/${esc(q.token)}">Voir la page de signature</a></div>` : "";
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre devis à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small" href="${mailHref}">Envoyer par e-mail</a> <a class="btn small ghost" href="/signq/${esc(q.token)}">Voir la page de signature</a></div>` : "";
   return layout("Devis " + q.id, `${docHead("Devis", ref, (q.created || "").slice(0, 10))}
   ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue, q.client_email2, q.client_phone2)}
   ${docItemsTable(items)}
@@ -2008,15 +2008,16 @@ async function adminQuotes(q) {
     <td style="text-align:right;white-space:nowrap">
       <a class="btn small ghost" href="/doc/q/${x.id}">Ouvrir</a>
       <a class="btn small" href="/admin/devis/${x.id}/edit">Modifier</a>
-      <a class="btn small ghost" href="/admin/devis/nouveau?copy=${x.id}">Dupliquer</a>
+      ${x.signed_at ? "" : `<a class="btn small" href="/doc/q/${x.id}">Envoyer pour signature</a>`}
+      <a class="btn small ghost" href="/admin/devis/nouveau?copy=${x.id}" title="Établir un second devis pour ce client">Nouveau devis pour ce client</a>
       ${x.status !== "signé" ? `<a class="btn small" href="/admin/devis/${x.id}/contrat">Contrat</a>` : ""}
       <form method="post" action="/admin/devis/${x.id}/to-facture" style="display:inline"><button class="btn small ghost">Facture</button></form>
       <form method="post" action="/admin/devis/${x.id}/delete" style="display:inline" onsubmit="return confirm('Supprimer ce devis ?')"><button class="btn small danger">✕</button></form>
     </td></tr>`).join("") : `<tr><td colspan="6" class="muted">Aucun devis — cliquez « Nouveau devis ».</td></tr>`;
   return layout("Devis", `
 <div class="wrap" style="padding:1.6rem 1rem 3rem">
-  <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><h2 style="margin:0;flex:1">Devis</h2>
-    <form method="post" action="/admin/devis/nouveau" style="margin:0"><button class="btn">+ Nouveau devis</button></form></div>
+  <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap"><h2 style="margin:0">Devis</h2>
+    <form method="post" action="/admin/devis/nouveau" style="margin:0"><button class="btn" type="submit" style="background:#0d0d0f;color:#e9c96b;border:0;padding:12px 26px;font-weight:700;font-size:.98rem">+ Nouveau devis</button></form><span style="flex:1"></span></div>
   <div class="card" style="margin-top:1rem"><table>
     <thead><tr><th>Réf.</th><th>Client</th><th>Dossier</th><th>Total</th><th>État</th><th></th></tr></thead><tbody>${table}</tbody></table>
     <p class="muted" style="margin-bottom:0">Un devis se modifie à tout moment — même signé : la modification efface la signature et le client redonne son accord.</p>
@@ -2049,11 +2050,13 @@ async function adminQuoteForm(q, src) {
       if (!prefill.notes && ld.msg) prefill.notes = "Demande du site : " + ld.msg;
     }
   }
-  const kmLine = CATALOG[1].items[5].l;
+  const kmLine = CATALOG[1].items[4].l;
   const kmPre = (prefill.items.find(x => x.l === kmLine) || {}).q || "";
   prefill.items = prefill.items.filter(x => x.l !== kmLine);
   const evSel = `<select name="event_id"><option value="">— pas encore de dossier galerie —</option>${events.map(e => `<option value="${e.id}" ${String(prefill.event_id) === String(e.id) ? "selected" : ""}>${esc(e.couple)}</option>`).join("")}</select>`;
   const expert = (prefill.items || []).length > 0;
+  const it0 = String((prefill.items || [])[0] ? (prefill.items[0].l || "") : "");
+  const exFormule = it0.startsWith("Formule GOLD") ? "gold" : it0.startsWith("Formule Classique") ? "classique" : "";
   const CK = (n, t, p) => `<label style="display:flex;gap:.5rem;align-items:center;font-weight:500;margin:.35rem 0"><input type="checkbox" name="${n}" value="1" style="width:auto">${t} <span class="muted">+ ${money(p)}</span></label>`;
   const O = CATALOG[1].items;
   return layout(editId ? "Modifier le devis" : "Nouveau devis", `
@@ -2076,21 +2079,24 @@ async function adminQuoteForm(q, src) {
       <div class="row">
         <div><label>Date du mariage / prestation</label><input name="event_date" type="date" value="${esc(prefill.event_date)}"></div>
         <div><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
-        <div><label>Km au-delà de 50 km (facultatif)</label><input name="km" id="kmF" type="number" min="0" max="2000" step="1" value="${kmPre}" placeholder="0"></div>
+        <div><label>Supplément kilométrique (km au-delà des 50 km offerts)</label><input name="km" id="kmF" type="number" min="0" max="2000" step="1" value="${kmPre}" placeholder="0"></div>
         <div><label>Remise (%) (facultatif)</label><input name="remise" id="remF" type="number" min="0" max="90" step="1" value="${prefill.remise === "" ? "" : prefill.remise}" placeholder="0"></div>
       </div>
       <hr style="border:0;border-top:1px solid var(--line);margin:1.2rem 0">
       <label style="margin-top:0">Votre formule</label>
       <div class="row" style="margin-bottom:.6rem">
-        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="classique" style="width:auto" ${expert ? "" : "checked"}> Classique <span class="muted">995 €</span></label></div>
-        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="gold" style="width:auto"> GOLD <span class="muted">1 495 €</span></label></div>
+        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="classique" style="width:auto" ${expert ? (exFormule === "classique" ? "checked" : "") : "checked"}> Classique <span class="muted">995 €</span></label></div>
+        <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="gold" style="width:auto" ${exFormule === "gold" ? "checked" : ""}> GOLD <span class="muted">1 495 €</span></label></div>
         <div><label style="display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="radio" name="express" value="" style="width:auto" ${expert ? "checked" : ""}> Je détaille moi-même (ci-dessous)</label></div>
       </div>
+      <div class="muted" style="font-size:.78rem;margin:0 0 8px;line-height:1.55"><b>Classique 995  ac :</b> préparatifs et mairie, cérémonie, couple et groupe, cocktail, tirages ' galerie HD en ligne avec album privé ' 50 km offerts.
+      <br/><b>GOLD 1 495  ac :</b> tout le Classique + la soirée jusqu'à la pièce des mariés + la série drone offerte.</div>
       <label>Options</label>
       <div class="row">
         <div>${CK("opt_borne", "Borne photo — 400 tirages (avec La Box à Souvenirs)", O[0].p)}${CK("opt_bornes", "Borne photo seule", O[1].p)}${CK("opt_seance", "Séance photo de couple (1 h)", O[2].p)}</div>
-        <div>${CK("opt_hd", "Toutes les photos en HD dans la galerie", O[3].p)}${CK("opt_hsup", "Heure supplémentaire le jour J", O[4].p)}</div>
+        <div>${CK("opt_hsup", "Heure supplémentaire le jour J", O[3].p)}</div>
       </div>
+      <div class="card" style="margin:0 0 10px"><div class="muted" style="margin-bottom:6px">Texte du devis (aperçu en direct)</div><pre id="liveTexte" style="white-space:pre-wrap;font-family:inherit;font-size:.82rem;margin:0">—</pre></div>
       <details ${expert ? "open" : ""} style="margin:1.1rem 0">
         <summary style="cursor:pointer;font-weight:600">Ajuster les lignes manuellement</summary>
         <div style="margin-top:.8rem">${builderHtml(prefill.items)}</div>
@@ -2101,7 +2107,7 @@ async function adminQuoteForm(q, src) {
       <p style="margin-top:1rem">${editId ? `<button class="btn" name="save" value="keep">Enregistrer les modifications</button>` : `<button class="btn" name="save" value="envoyé">Créer le devis</button>
       <button class="btn ghost" name="save" value="brouillon">Enregistrer en brouillon</button>`}</p>
     </form>
-    <div class="livetest"><span class="muted">${editId ? "Nouveau total" : "Total à valider"}</span><b id="liveTot">—</b><span class="muted" id="liveRem"></span></div>
+    <div class="livetest"><span class="muted">${editId ? "Nouveau total" : "Total à valider"}</span><b id="liveTot">—</b><span class="muted" id="liveRem"></span><span class="muted" style="margin-left:12px">Acompte 20 % :</span><b id="liveAcompte">—</b></div>
   </div>
 </div>
 <script>
@@ -2109,8 +2115,8 @@ async function adminQuoteForm(q, src) {
   var F = document.querySelector('form');
   var FORMS = ${JSON.stringify({ classique: CATALOG[0].items[0], gold: CATALOG[0].items[1] })};
   var OP = ${JSON.stringify(CATALOG[1].items.map(x => x.p))};
-  var OPTS = ${JSON.stringify(CATALOG[1].items.slice(0, 5))};
-  var OPT = ["opt_borne", "opt_bornes", "opt_seance", "opt_hd", "opt_hsup"];
+  var OPTS = ${JSON.stringify(CATALOG[1].items.slice(0, 4))};
+  var OPT = ["opt_borne", "opt_bornes", "opt_seance", "opt_hsup"];
   function mny(n) { return (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' €'; }
   function tbEl() { return F.querySelector('#itab'); }
   function manualRows() { var tb = tbEl(); return tb && +tb.dataset.rows > 0; }
@@ -2121,10 +2127,19 @@ async function adminQuoteForm(q, src) {
     var tb = tbEl();
     if (manualRows()) { sub += +(tb.dataset.sum || 0); }
     else if (ex) { sub += FORMS[ex].p || 0; OPT.forEach(function (n, i) { if (F[n] && F[n].checked) sub += OP[i]; }); }
-    var km = Math.max(0, Math.min(2000, +F.km.value || 0)); if (km) sub += km * OP[5];
+    var km = Math.max(0, Math.min(2000, +F.km.value || 0)); if (km) sub += km * OP[4];
     var fin = Math.round(sub * (1 - rem / 100) * 100) / 100;
     document.getElementById('liveTot').textContent = mny(fin);
     document.getElementById('liveRem').textContent = rem > 0 ? ("remise " + rem + " % — soit −" + mny(Math.round((sub - fin) * 100) / 100)) : "";
+    var ac = document.getElementById('liveAcompte'); if (ac) ac.textContent = mny(Math.round(fin * 0.2));
+    var px = document.getElementById('liveTexte');
+    if (px) {
+      var rl = [];
+      if (manualRows() && window.__paGetRows) { __paGetRows().forEach(function (r) { if (r.l) rl.push(r.l); }); }
+      else if (ex) { rl.push(FORMS[ex].l); OPT.forEach(function (n, i) { if (F[n] && F[n].checked) rl.push(OPTS[i].l); }); }
+      if (km) rl.push('Supplément kilométrique (au-delà de 50 km offerts)');
+      px.textContent = 'PRESTATIONS :' + String.fromCharCode(10) + rl.map(function (x) { return '  - ' + x; }).join(String.fromCharCode(10)) + String.fromCharCode(10) + 'Total : ' + mny(fin) + String.fromCharCode(10) + 'Acompte à la signature (20 %) : ' + mny(Math.round(fin * 0.2));
+    }
   }
   // cliquer une formule remplit les lignes avec le catalogue : ensuite les prix SAISIS restent les vrais
   if (F.express) Array.prototype.forEach.call(F.express, function (r) {
