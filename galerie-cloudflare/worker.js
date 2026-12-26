@@ -339,6 +339,8 @@ function initialsOf(u) {
 function layout(title, body, opts = {}) {
   const av = opts.avatar || (opts.nav === ADMIN_NAV ? `<span class="avatar avatar--logo" title="P.A. Création"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt=""></span>` : "");
   const logoutHtml = opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : "";
+  const isAdm = opts.nav === ADMIN_NAV;
+  const snavHtml = isAdm ? `<aside class="snav"><a class="brand snav-brand" href="/admin"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="">P.A. Création</a><nav class="snavlist">${opts.nav}</nav>${logoutHtml}</aside>` : "";
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>P.A. Création — ${esc(title)}</title>
 <meta property="og:site_name" content="P.A. Création">
@@ -363,6 +365,13 @@ header.top .headright .btn.small{padding:.4rem .62rem;font-size:.76rem;white-spa
 header.top .headright{min-width:0}
 header.top .mn{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;order:99;flex-basis:100%;justify-content:flex-start;padding:.05rem 0 .6rem;border-top:1px solid var(--line);margin-top:.15rem}
 header.top .mn>*{flex:0 0 auto}
+aside.snav{display:none;position:fixed;top:0;left:0;bottom:0;width:230px;background:#fffdf9;border-right:1px solid var(--line);padding:1.1rem .9rem;overflow-y:auto;z-index:25;flex-direction:column;gap:.4rem}
+aside.snav .snavlist{display:flex;flex-direction:column;gap:.4rem}
+aside.snav a.btn{display:block;text-align:left;width:100%;text-transform:uppercase;letter-spacing:.09em;font-size:.72rem;padding:.52rem .7rem;border-radius:8px}
+aside.snav form{margin:.6rem 0 0}
+aside.snav form .btn{width:100%}
+aside.snav .snav-brand{font-size:.98rem;margin-bottom:.7rem}
+@media (min-width:981px){body.has-snav{padding-left:230px}body.has-snav aside.snav{display:flex}body.has-snav header.top .mn{display:none}}
 .mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
 .mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
 .mnav-drop{display:none}
@@ -521,8 +530,8 @@ td,th{padding:.5rem .6rem;border-bottom:1px solid var(--line);text-align:left}
 #toast.show{opacity:1}
 .bar{height:8px;border-radius:999px;background:var(--line);overflow:hidden;margin-top:.5rem;display:none}
 .bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .2s}
-</style></head><body>
-<header class="top"><div class="wrap">
+</style></head><body${isAdm ? " class=\"has-snav\"" : ""}>
+${snavHtml}<header class="top"><div class="wrap">
 <a class="brand" href="${SITE_HOME}"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="">P.A. Création${title && title !== "Portail" ? `<span class="brand-sub">${esc(String(title).replace(/ \d+.*$/, ""))}</span>` : ""}</a>
 <span class="spacer"></span><span class="headright">${av}<span class="mn">${opts.nav || `<span class="muted">${esc(opts.who || "")}</span>`}${logoutHtml}</span></span>${(opts.nav || opts.logout) ? `<button class="mnav-toggle" aria-label="Ouvrir le menu" aria-expanded="false" onclick="var d=document.getElementById('mnav');if(d){d.classList.toggle('open');this.setAttribute('aria-expanded',String(d.classList.contains('open')))}"><span></span><span></span><span></span></button>` : ""}
 </div>${(opts.nav || opts.logout) ? `<nav class="mnav-drop" id="mnav">${opts.nav || ""}${logoutHtml}</nav>` : ""}</header>
@@ -533,7 +542,7 @@ ${body}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2600)}
 async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(data)});const j=await r.json().catch(()=>({ok:r.ok}));if(!r.ok)throw new Error(j.error||'Erreur');return j}
 try{var _sk="sy:"+location.pathname+location.search;var _sv=sessionStorage.getItem(_sk);if(_sv!==null){sessionStorage.removeItem(_sk);var _pa=_sv.split(",");if(Date.now()-+_pa[0]<15000){addEventListener("load",function(){scrollTo(0,parseInt(_pa[1],10)||0);});}}document.addEventListener("submit",function(e){try{if(e.target&&e.target.tagName==="FORM")sessionStorage.setItem(_sk,Date.now()+","+scrollY);}catch(_){}});}catch(_){}
-document.addEventListener("DOMContentLoaded",function(){var best=null,bl=0;document.querySelectorAll("header.top a.btn").forEach(function(a){try{var p=new URL(a.href).pathname;if(location.pathname===p||location.pathname.indexOf(p+"/")===0){if(p.length>bl){best=a;bl=p.length;}}}catch(_){}});if(best){best.style.boxShadow="inset 0 -3px 0 var(--acc)";best.style.color="var(--acc2)";}});
+document.addEventListener("DOMContentLoaded",function(){var best=null,bl=0;document.querySelectorAll("header.top a.btn,aside.snav a.btn").forEach(function(a){try{var p=new URL(a.href).pathname;if(location.pathname===p||location.pathname.indexOf(p+"/")===0){if(p.length>bl){best=a;bl=p.length;}}}catch(_){}});if(best){best.style.boxShadow="inset 0 -3px 0 var(--acc)";best.style.color="var(--acc2)";}});
 (function(){
   var box=null, cur=null, tm=null;
   function close(){ if(box) box.style.display="none"; }
@@ -1965,7 +1974,7 @@ async function metaEnvoyer(p, origin) {
 }
 
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/settings">Paiements</a> <a class="btn ghost small" href="/admin/visio">Visio</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Accueil</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/settings">Paiements</a> <a class="btn ghost small" href="/admin/visio">Visio</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
