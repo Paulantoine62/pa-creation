@@ -371,11 +371,11 @@ aside.snav a.btn{display:block;text-align:left;width:100%;text-transform:upperca
 aside.snav form{margin:.6rem 0 0}
 aside.snav form .btn{width:100%}
 aside.snav .snav-brand{font-size:.98rem;margin-bottom:.7rem}
-@media (min-width:981px){body.has-snav{padding-left:230px}body.has-snav aside.snav{display:flex}body.has-snav header.top .mn{display:none}}
+@media (min-width:721px){body.has-snav{padding-left:230px}body.has-snav aside.snav{display:flex}body.has-snav header.top .mn{display:none}}
 .mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
 .mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
 .mnav-drop{display:none}
-@media (max-width:980px){
+@media (max-width:720px){
   .mnav-toggle{display:block}
   .headright .mn{display:none}
   .mnav-drop{position:absolute;top:100%;left:0;right:0;background:rgba(250,246,240,.98);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);box-shadow:var(--sh);padding:.7rem 1rem 1rem;flex-direction:column;gap:.55rem;align-items:stretch;z-index:25}
