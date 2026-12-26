@@ -257,6 +257,9 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN address TEXT`).run(); } catch { }
   for (const col of ["first1 TEXT", "name1 TEXT", "first2 TEXT", "name2 TEXT", "address TEXT"]) { try { await env.DB.prepare(`ALTER TABLE leads ADD COLUMN ${col}`).run(); } catch { } }
   try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN paid_amount REAL`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN paid_at TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS rdvs (id INTEGER PRIMARY KEY, quote_id INTEGER, client_email TEXT, client_name TEXT, slot TEXT, status TEXT DEFAULT 'demandé', token TEXT, key TEXT, created TEXT DEFAULT (datetime('now')))`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE site_photos SET album = replace(album, char(157), char(45)) WHERE album LIKE '%' || char(157) || '%'`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE agenda SET notes = replace(notes, char(157), char(45)) WHERE notes LIKE '%' || char(157) || '%'`).run(); } catch { }
   try {
@@ -801,7 +804,7 @@ function docQuotePage(q, isAdmin, conId, accLink) {
   const signBlock = q.signed_at ? `<div style="border:1.5px dashed #cbbfae;border-radius:8px;padding:.9rem 1.2rem;margin-top:1.2rem;text-align:center"><b>Bon pour accord</b><br><span style="font-family:Georgia,serif;font-size:1.1rem">${esc(q.signed_name)}</span><br><span class="muted" style="font-size:.75rem">signé électroniquement le ${esc((q.signed_at || "").slice(0, 16))}</span></div>` : "";
   const shareBox = isAdmin && !q.signed_at && q.token ? `<div class="no-print" style="margin-top:1.2rem;background:#fbf4e4;border:1px solid var(--acc);border-radius:10px;padding:1rem"><b>Lien de signature du devis à transmettre :</b>
     <p style="margin:.5rem 0;word-break:break-all"><code>${esc(urlSign)}</code> <button class="btn ghost small" onclick="navigator.clipboard.writeText('${esc(urlSign)}');toast('Lien copié')">Copier</button></p>
-    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre devis à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small" href="${mailHref}">Envoyer par e-mail</a> <a class="btn small ghost" href="/signq/${esc(q.token)}">Voir la page de signature</a></div>` : "";
+    <a class="btn small" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici votre devis à signer en ligne (il suffit de taper votre nom en bas de page) : " + urlSign)}">Envoyer par WhatsApp</a> <a class="btn small" href="${mailHref}">Envoyer par e-mail</a> <a class="btn small ghost" href="/signq/${esc(q.token)}">Voir la page de signature</a> <a class="btn small ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent("Bonjour ! Voici un lien pour choisir un créneau d'appel vidéo avec Paul (15 minutes, rien à installer) : " + ORIGIN + "/rdv/" + (q.token || ""))}">Créneau visio</a></div>` : "";
   return layout("Devis " + q.id, `${docHead("Devis", ref, (q.created || "").slice(0, 10))}
   ${docClientBlock(q.client_name, q.client_email, q.client_phone, q.event_date, q.venue, q.client_email2, q.client_phone2)}
   ${docItemsTable(items)}
@@ -1912,7 +1915,7 @@ async function metaEnvoyer(p, origin) {
 }
 
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/settings">Paiements</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/settings">Paiements</a> <a class="btn ghost small" href="/admin/visio">Visio</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -2991,6 +2994,123 @@ export default {
           },
         });
       }
+      /* ---------- Paiement acompte (Stripe) + demande d'IBAN + rendez-vous visio ---------- */
+      const getSetting = async (k, def) => { const r = await DB.prepare(`SELECT v FROM settings WHERE k=?`).bind(k).first(); return (r && r.v) || def || ""; };
+      m = path.match(/^\/payer\/([A-Za-z0-9_-]{6,40})$/);
+      if (m && !isPost) {
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
+        if (!q) return redirect("/");
+        if (!q.signed_at) return redirect(`/signq/${q.token}`);
+        if (+q.paid_amount > 0) return html(layout("Acompte réglé", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:540px;margin:0 auto"><h2>Acompte déjà réglé ✓</h2><p class="muted">Merci ! Tout est en règle pour votre grand jour.</p><p><a class="btn" href="/espace">Voir mon espace</a></p></div></div>`));
+        const ac = Math.round((q.total || 0) * 0.2);
+        const SK = await getSetting("stripe", "");
+        const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
+        const ibanForm = `<form method="post" action="/acompte-iban/${esc(q.token)}" style="margin:1rem 0 0"><button class="btn ghost" type="submit">Demander les coordonnées pour un virement</button></form>`;
+        if (!SK || !SK.startsWith("sk_")) return html(layout("Paiement", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto"><h2>Payer l'acompte (${money(ac)})</h2><p class="muted">Le paiement par carte sera activé sous peu par votre photographe. En attendant, un virement fonctionne très bien :</p>${ibanForm}</div></div>`));
+        const params = new URLSearchParams();
+        params.set("mode", "payment");
+        params.set("line_items[0][quantity]", "1");
+        params.set("line_items[0][price_data][currency]", "eur");
+        params.set("line_items[0][price_data][unit_amount]", String(Math.round(ac * 100)));
+        params.set("line_items[0][price_data][product_data][name]", "Acompte 20% — devis " + ref + " PA Création");
+        params.set("success_url", ORIGIN + "/paiement-ok/" + q.token + "?checkout_session={CHECKOUT_SESSION_ID}");
+        params.set("cancel_url", ORIGIN + "/payer/" + q.token + "?annule=1");
+        if (q.client_email) params.set("customer_email", q.client_email);
+        params.set("metadata[quote_id]", String(q.id));
+        try {
+          const resp = await fetch("https://api.stripe.com/v1/checkout/sessions", { method: "POST", headers: { Authorization: "Bearer " + SK, "Content-Type": "application/x-www-form-urlencoded" }, body: params.toString() });
+          const js = await resp.json();
+          if (resp.ok && js.url) return redirect(js.url);
+        } catch (e) { }
+        return html(layout("Paiement", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto"><h2>Le paiement en ligne n'a pas répondu</h2><p class="muted">Pas de panique — réessayez dans un instant, ou demandez les coordonnées pour un virement :</p>${ibanForm}<p><a class="btn ghost" href="/payer/${esc(q.token)}">Réessayer le paiement par carte</a></p></div></div>`));
+      }
+      m = path.match(/^\/paiement-ok\/([A-Za-z0-9_-]{6,40})$/);
+      if (m && !isPost) {
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
+        if (!q) return redirect("/");
+        const SK = await getSetting("stripe", "");
+        const sid = url.searchParams.get("checkout_session") || "";
+        let paid = false, montant = 0;
+        if (sid && SK) { try { const r = await fetch("https://api.stripe.com/v1/checkout/sessions/" + encodeURIComponent(sid), { headers: { Authorization: "Bearer " + SK } }); const j = await r.json(); if (j && j.payment_status === "paid") { paid = true; montant = (j.amount_total || 0) / 100; } } catch (e) { } }
+        if (paid && !(+q.paid_amount > 0)) {
+          await DB.prepare(`UPDATE quotes SET paid_amount=?, paid_at=datetime('now') WHERE id=?`).bind(montant, q.id).run();
+          await setStep(DB, q.event_id, "acompte", 1);
+          try {
+            const EM = env.EMAIL; const from = "contact@" + "pa" + "creation" + ".fr";
+            if (EM && q.client_email) await EM.send({ to: q.client_email, from, subject: "Acompte bien reçu — merci !", text: "Bonjour " + (q.client_name || "") + ",\n\nJ'ai bien reçu votre acompte de " + montant.toFixed(2).replace(".", ",") + " €. Votre date est définitivement réservée. Tout le détail reste dans votre espace client.\n\nÀ très vite,\nPaul — PA Création" });
+            if (EM) await EM.send({ to: "contact.pacreation@gmail.com", from, subject: "Acompte payé par carte — " + (q.client_name || q.id), text: "Paiement Stripe de " + montant.toFixed(2) + " — devis " + q.id + " (" + (q.client_name || "") + ") " + url.origin });
+          } catch (e) { }
+        }
+        return html(layout("Paiement", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto">${paid ? `<h2>Paiement confirmé ✓</h2><p>Votre acompte est bien reçu : votre date est définitivement réservée. Une confirmation part dans votre boîte e-mail.</p>` : `<h2>Retour de paiement</h2><p class="muted">${url.searchParams.get("annule") ? "Le paiement a été annulé — vous pouvez recommencer quand vous voulez." : "Paiement en cours de confirmation par votre banque."}</p><p><a class="btn" href="/payer/${esc(q.token)}">Recommencer le paiement</a></p>`}<p style="margin-top:1rem"><a class="btn ghost" href="/espace">Voir mon espace</a></p></div></div>`));
+      }
+      m = path.match(/^\/acompte-iban\/([A-Za-z0-9_-]{6,40})$/);
+      if (m && isPost) {
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
+        if (!q) return redirect("/");
+        const rib = await getSetting("rib", "");
+        try {
+          const EM = env.EMAIL; const from = "contact@" + "pa" + "creation" + ".fr";
+          if (EM && rib && q.client_email) await EM.send({ to: q.client_email, from, subject: "Mes coordonnées bancaires pour le virement", text: "Bonjour " + (q.client_name || "") + ",\n\nVoici mes coordonnées pour régler l'acompte par virement :\n\n" + rib + "\n\nMerci d'indiquer votre nom en référence. Je confirme la réception dès réception (48 h environ).\n\nPaul — PA Création" });
+          if (EM) await EM.send({ to: "contact.pacreation@gmail.com", from, subject: (rib ? "IBAN envoyé — " : "Demande d'IBAN — ") + (q.client_name || q.id), text: (rib ? "Coordonnées envoyées automatiquement à " + q.client_email : "Le client demande vos coordonnées bancaires mais aucun IBAN n'est enregistré dans Admin → Paiements.") + "\nDevis #" + q.id });
+        } catch (e) { }
+        return html(layout("Coordonnées", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:540px;margin:0 auto"><h2>${rib ? "C'est envoyé !" : "Demande transmise"}</h2><p class="muted">${rib ? "Les coordonnées bancaires partent dans votre boîte e-mail (vérifiez les indésirables)." : "Votre photographe va vous transmettre ses coordonnées bancaires très vite."}</p><p><a class="btn ghost" href="/payer/${esc(q.token)}">Retour au paiement</a></p></div></div>`));
+      }
+      m = path.match(/^\/rdv\/([A-Za-z0-9_-]{6,40})$/);
+      if (m) {
+        const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
+        if (!q) return html(layout("Rendez-vous", `<div class="wrap center" style="padding:3rem"><p>Ce lien de rendez-vous n'est plus valide — demandez-en un nouveau à votre photographe.</p></div>`));
+        const joursS = (await getSetting("jours", "1,2,3,4,5,6")).split(",").map(x => +x.trim()).filter(x => x >= 1 && x <= 7);
+        const heures = (await getSetting("heures", "18:00,18:30,19:00")).split(",").map(x => x.trim()).filter(x => /^\d{1,2}:\d{2}$/.test(x));
+        const busy = (await DB.prepare(`SELECT slot FROM rdvs WHERE quote_id=? AND status IN ('demandé','confirmé')`).bind(q.id).all()).results.map(r => r.slot);
+        const FMT = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+        const slots = [];
+        for (let d = 1; d <= 14; d++) {
+          const dt = new Date(Date.now() + d * 86400000);
+          const wd = ((dt.getDay() + 6) % 7) + 1;
+          if (!joursS.includes(wd)) continue;
+          const iso = dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+          heures.forEach(h => { const val = iso + " " + h; if (!busy.includes(val)) slots.push({ val, label: FMT.format(dt) + " à " + h }); });
+        }
+        if (isPost) {
+          const f = await formFields();
+          const chosen = slots.find(s => s.val === String(f.slot || ""));
+          if (!chosen) return redirect(`/rdv/${q.token}`);
+          const key = rnd(16);
+          const r = await DB.prepare(`INSERT INTO rdvs (quote_id, client_email, client_name, slot, status, token, key) VALUES (?,?,?,?,?,?,?)`)
+            .bind(q.id, q.client_email || null, q.client_name || null, chosen.val, "demandé", rnd(10), key).run();
+          try {
+            const EM = env.EMAIL; const from = "contact@" + "pa" + "creation" + ".fr";
+            if (EM) await EM.send({ to: "contact.pacreation@gmail.com", from, subject: "Créneau visio demandé — " + (q.client_name || q.id), text: (q.client_name || "Un client") + " choisit le créneau " + chosen.label + " (devis #" + q.id + ", " + (q.client_email || "") + ").\n\nValider : " + url.origin + "/rdv-admin/valider/" + r.meta.last_row_id + "/" + key + "\nRefuser : " + url.origin + "/rdv-admin/refuser/" + r.meta.last_row_id + "/" + key });
+          } catch (e) { }
+          return html(layout("Rendez-vous", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto"><h2>Créneau demandé ✓</h2><p><b>${chosen.label}</b></p><p class="muted">Votre photographe confirme ce créneau en général dans la journée — vous recevrez alors un e-mail avec le lien de l'appel vidéo (rien à installer).</p><p><a class="btn ghost" href="/rdv/${esc(q.token)}">Changer de créneau</a></p></div></div>`));
+        }
+        return html(layout("Choisir un créneau", `<div class="wrap" style="padding:2.5rem 1rem;max-width:640px"><div class="card"><h2 style="margin-top:0">Choisissez votre créneau d'appel vidéo</h2>
+<p class="muted">15 minutes pour tout expliquer : votre journée, vos envies, le devis. Depuis votre téléphone ou votre ordinateur, rien à installer.</p>
+${slots.length ? `<form method="post">${slots.map((s, ix) => `<label style="display:flex;gap:.6rem;align-items:center;padding:.55rem .4rem;border-bottom:1px solid #eee"><input type="radio" name="slot" value="${esc(s.val)}" ${ix === 0 ? "checked" : ""} style="width:auto">${s.label}</label>`).join("")}<p style="margin-top:1rem"><button class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" type="submit">Demander ce créneau</button></p></form>` : `<p class="muted">Aucun créneau libre pour l'instant — écrivez à votre photographe sur WhatsApp, il vous en proposera un.</p>`}
+</div></div>`));
+      }
+      m = path.match(/^\/rdv-admin\/(valider|refuser)\/(\d+)\/([A-Za-z0-9_-]{6,40})$/);
+      if (m && !isPost) {
+        const r = await DB.prepare(`SELECT * FROM rdvs WHERE id=? AND key=?`).bind(+m[2], m[3]).first();
+        if (!r) return html(layout("Rendez-vous", `<div class="wrap center" style="padding:3rem"><p>Lien inconnu ou expiré.</p></div>`));
+        const EM = env.EMAIL; const from = "contact@" + "pa" + "creation" + ".fr";
+        const meet = await getSetting("meet", "https://meet.google.com");
+        if (m[1] === "valider") {
+          await DB.prepare(`UPDATE rdvs SET status='confirmé' WHERE id=?`).bind(r.id).run();
+          const [dpart, hpart] = String(r.slot).split(" ");
+          const [Y, Mo, D] = dpart.split("-"); const [H, Mi] = hpart.split(":");
+          const endMi = String(+H * 60 + +Mi + 30); const EH = String(Math.floor(+endMi / 60)).padStart(2, "0"); const EMi = String(+endMi % 60).padStart(2, "0");
+          const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//PA Creation//RDV//FR", "BEGIN:VEVENT", "UID:rdv-" + r.id + "@pacreation.fr", "DTSTAMP:" + new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z", "DTSTART:" + Y + Mo + D + "T" + H.replace(":", "") + Mi + "00", "DTEND:" + Y + Mo + D + "T" + EH + EMi + "00", "SUMMARY:Rendez-vous visio PA Creation — " + (r.client_name || "client"), "DESCRIPTION:Appel video (15 min) avec Paul. Lien : " + meet, "LOCATION:" + meet, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+          try {
+            if (EM && r.client_email) await EM.send({ to: r.client_email, from, subject: "Votre rendez-vous est confirmé", text: "Bonjour " + (r.client_name || "") + ",\n\nVotre rendez-vous visio est confirmé : " + r.slot + " (heure de Paris).\n\nPensez à cliquer sur « Joindre » juste au-dessus une fois sur notre serveur, ou sur le lien : " + meet + "\n\nAu plaisir d'échanger avec vous !\nPaul — PA Création", attachments: [{ content: ics, filename: "rendez-vous-visio.ics", contentType: "text/calendar; method=PUBLISH", disposition: "attachment" }] });
+            if (EM) await EM.send({ to: "contact.paccreation@gmail.com", from, subject: "RDV confirmé dans votre agenda : " + r.slot, text: "Rendez-vous avec " + (r.client_name || "client") + " — " + r.slot + ".\nLien visio : " + meet + "\n\nLe fichier joint bloque le créneau dans votre agenda.", attachments: [{ content: ics, filename: "rendez-vous-visio.ics", contentType: "text/calendar; method=PUBLISH", disposition: "attachment" }] });
+          } catch (e) { }
+          return html(layout("Rendez-vous", `<div class="wrap center" style="padding:3rem"><div class="card" style="max-width:520px;margin:0 auto"><h2>Créneau validé ✓</h2><p class="muted">${esc(r.slot)} — e-mails envoyés (avec le fichier à ajouter à votre agenda) et le lien visio.</p></div></div>`));
+        }
+        await DB.prepare(`UPDATE rdvs SET status='refusé' WHERE id=?`).bind(r.id).run();
+        try { if (EM && r.client_email) await EM.send({ to: r.client_email, from, subject: "Ce créneau n'est pas disponible", text: "Bonjour " + (r.client_name || "") + ",\n\nCe créneau ne me convient finalement pas — merci d'en choisir un autre ici : " + url.origin + "/rdv/" + ((await DB.prepare(`SELECT token FROM quotes WHERE id=?`).bind(r.quote_id).first()) || {}).token + "\n\nÀ bientôt,\nPaul" }); } catch (e) { }
+        return html(layout("Rendez-vous", `<div class="wrap center" style="padding:3rem"><p>Créneau refusé — le client sera invité à en choisir un autre.</p></div>`));
+      }
       m = path.match(/^\/signq\/([A-Za-z0-9_-]{6,40})$/);
       if (m) {
         const q = await DB.prepare(`SELECT * FROM quotes WHERE token=?`).bind(m[1]).first();
@@ -3025,8 +3145,8 @@ export default {
 <p>Merci ! Votre photographe est prévenu instantanément et réserve votre date. La copie signée est rangée dans votre espace client, onglet « Vos documents ».</p>
 <h3 style="margin-bottom:.3rem">Il ne reste plus qu'une formalité : l'acompte</h3>
 <p class="muted" style="margin-top:0">Pour réserver définitivement la date : <b style="color:var(--ink)">${money(acPay)}</b> (20 % du devis). Le solde se règle comme indiqué au contrat.</p>
-${SET2.rib ? `<div style="background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:.9rem 1rem"><b>Par virement</b><pre id="ribtxt" style="white-space:pre-wrap;font-family:inherit;font-size:.85rem;margin:.5rem 0">${esc(SET2.rib)}</pre><button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('ribtxt').textContent);toast('Coordonnées copiées')">Copier les coordonnées</button></div>` : `<p style="margin:.4rem 0"><b>Par virement :</b> votre photographe vous transmettra ses coordonnées bancaires.</p>`}
-${SET2.carte ? `<p style="margin:.7rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/espace">Payer par carte</a></p>` : ""}
+${SET2.stripe ? `<p style="margin:.8rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/payer/${esc(q2.token)}">Payer l'acompte de ${money(acPay)} par carte bancaire</a> <span class="muted" style="font-size:.8rem">Paiement sécurisé — Visa, Mastercard, American Express.</span></p>` : `<p style="margin:.8rem 0 0"><b>Par carte bancaire :</b> le paiement en ligne arrive très bientôt — votre photographe vous confirmera le moyen de règlement.</p>`}
+<form method="post" action="/acompte-iban/${esc(q2.token)}" style="margin:.7rem 0 0"><button class="btn ghost small" type="submit">Préférez-vous un virement ? Demander les coordonnées bancaires</button></form>
 ${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/sign/${esc(cNext.token)}">Signer votre contrat maintenant</a> <span class="muted" style="font-size:.8rem">2 minutes, tout est expliqué dans le document.</span></p>` : ""}
 <p style="margin:1.2rem 0 0"><a class="btn ghost" href="/tutoriel">Découvrir le fonctionnement de votre espace (2 minutes)</a></p>
 <p style="margin:1rem 0 0"><a class="btn" href="/espace">Voir mon espace</a> <a class="btn ghost" href="/">Retour au portail</a></p>
@@ -3226,11 +3346,28 @@ ${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style
       if (path.startsWith("/admin")) {
         if (!s || s.role !== "admin") return redirect("/");
         if (path === "/admin" || path === "/admin/") return new Response(await adminHome(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/visio") {
+          const rlist = (await DB.prepare(`SELECT r.*, q.token qtok FROM rdvs r LEFT JOIN quotes q ON q.id=r.quote_id ORDER BY r.id DESC LIMIT 100`).all()).results;
+          const joursL = await DB.prepare(`SELECT v FROM settings WHERE k='jours'`).first();
+          const heuresL = await DB.prepare(`SELECT v FROM settings WHERE k='heures'`).first();
+          const pillR = (st) => st === "confirmé" ? `<span class="pill pub">confirmé</span>` : st === "refusé" ? `<span class="pill draft">refusé</span>` : `<span class="pill pub" style="background:#fbf4e4;color:#7a5a1e">en attente</span>`;
+          return html(layout("Rendez-vous visio", `<div class="wrap" style="padding:1.6rem 1rem;max-width:980px">
+<h2 style="margin-top:0">Rendez-vous visio</h2>
+<p class="muted">Disponibilités actuelles : ${esc((joursL && joursL.v) || "1,2,3,4,5,6")} (1=lundi … 7=dimanche) à ${esc((heuresL && heuresL.v) || "18:00,18:30,19:00")} — à modifier dans <a href="/admin/settings">Paiements & visio</a>.</p>
+<div class="card"><table><thead><tr><th>Créneau</th><th>Client</th><th>État</th><th>Demandé le</th><th></th></tr></thead><tbody>
+${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.client_name || "—")}${r.client_email ? `<br><span class="muted">${esc(r.client_email)}</span>` : ""}</td><td>${pillR(r.status)}</td><td class="muted">${esc((r.created || "").slice(0, 16))}</td>
+<td style="text-align:right;white-space:nowrap">${r.status === "demandé" ? `<a class="btn small" href="/rdv-admin/valider/${r.id}/${esc(r.key)}">Valider</a> <a class="btn small ghost" href="/rdv-admin/refuser/${r.id}/${esc(r.key)}">Refuser</a> ` : ""}<a class="btn small ghost" href="/rdv/${esc(r.qtok || "")}">Voir le lien client</a></td></tr>`).join("") : `<tr><td colspan="5" class="muted">Aucune demande pour l'instant. Depuis un devis, bouton « Créneau visio » pour envoyer le lien de choix de créneau au client.</td></tr>`}
+</tbody></table></div></div>`, { nav: ADMIN_NAV, logout: true }));
+        }
         if (path === "/admin/settings") {
           if (isPost) {
             const fs2 = await formFields();
             await DB.prepare(`INSERT INTO settings (k, v) VALUES ('rib', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.rib || "").slice(0, 2000)).run();
             await DB.prepare(`INSERT INTO settings (k, v) VALUES ('carte', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(fs2.carte ? "1" : "").run();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('stripe', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.stripe_secret || "").trim().slice(0, 120)).run();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('meet', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.meet || "").trim().slice(0, 200)).run();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('jours', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.jours || "1,2,3,4,5,6").trim().slice(0, 40)).run();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('heures', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.heures || "18:00,18:30,19:00").trim().slice(0, 80)).run();
             return redirect("/admin/settings");
           }
           const SET0 = {}; (await DB.prepare(`SELECT k, v FROM settings`).all()).results.forEach(r => { SET0[r.k] = r.v; });
@@ -3239,7 +3376,15 @@ ${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style
 <p class="muted">Ces informations s'affichent aux clients juste après la signature de leur devis, dans la page « régler l'acompte ».</p>
 <form method="post" class="card"><label>Coordonnées de virement (IBAN + titulaire, telles qu'affichées aux clients)</label>
 <textarea name="rib" rows="5" placeholder="IBAN : FR76 ....&#10;Titulaire : PA Création — Paul Antoine">${esc(SET0.rib || "")}</textarea>
-<label style="margin-top:.9rem;display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="checkbox" name="carte" value="1" style="width:auto" ${SET0.carte ? "checked" : ""}/> Proposer le paiement par carte (à cocher quand Stripe sera branché)</label>
+<label style="margin-top:.9rem">Clé secrète Stripe (sk_live_... ou sk_test_... — active le paiement par carte)</label>
+<input name="stripe_secret" type="password" value="${esc(SET0.stripe || "")}" placeholder="sk_live_..."/>
+<h3 style="margin:1.4rem 0 .3rem">Rendez-vous visio</h3>
+<label>Lien de visio permanent (Google Meet : « Nouvelle réunion → Obtenir un lien à partager », collez-le ici)</label>
+<input name="meet" value="${esc(SET0.meet || "")}" placeholder="https://meet.google.com/abc-defg-hij"/>
+<div class="row">
+  <div><label>Jours disponibles (1=lundi … 7=dimanche)</label><input name="jours" value="${esc(SET0.jours || "1,2,3,4,5,6")}"/></div>
+  <div><label>Créneaux proposés</label><input name="heures" value="${esc(SET0.heures || "18:00,18:30,19:00")}"/></div>
+</div>
 <p style="margin:1rem 0 0"><button class="btn">Enregistrer</button></p></form></div>`, { nav: ADMIN_NAV, logout: true }));
         }
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
