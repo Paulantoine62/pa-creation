@@ -2201,7 +2201,7 @@ document.addEventListener("submit", function (ev) {
 </script>
 <script>
 (function () {
-  var F = document.querySelector('form');
+  var F = document.querySelector('form[action*="devis"]');
   var FORMS = ${JSON.stringify({ classique: CATALOG[0].items[0], gold: CATALOG[0].items[1] })};
   var OP = ${JSON.stringify(CATALOG[1].items.map(x => x.p))};
   var OPTS = ${JSON.stringify(CATALOG[1].items.slice(0, 4))};
@@ -2230,8 +2230,9 @@ document.addEventListener("submit", function (ev) {
       px.textContent = 'PRESTATIONS :' + String.fromCharCode(10) + rl.map(function (x) { return '  - ' + x; }).join(String.fromCharCode(10)) + String.fromCharCode(10) + 'Total : ' + mny(fin) + String.fromCharCode(10) + 'Acompte à la signature (20 %) : ' + mny(Math.round(fin * 0.2));
     }
   }
+  try { upd(); } catch (e) { }
   // cliquer une formule remplit les lignes avec le catalogue : ensuite les prix SAISIS restent les vrais
-  if (F.express) Array.prototype.forEach.call(F.express, function (r) {
+  if (F && F.express) Array.prototype.forEach.call(F.express, function (r) {
     r.addEventListener('change', function () {
       if (!r.value || !window.__paSetRows) return;
       var rows = [{ l: FORMS[r.value].l, q: 1, p: FORMS[r.value].p }];

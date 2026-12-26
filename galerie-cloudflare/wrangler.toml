@@ -18,9 +18,6 @@ binding = "BUCKET"
 bucket_name = "pa-galerie"
 
 # --- Domaine personnalise de la galerie (DNS cree automatiquement par Cloudflare) ---
-routes = [
-  { pattern = "galerie.pacreation.fr", custom_domain = true }
-]
 
 [vars]
 ADMIN_EMAIL = "contact.pacreation@gmail.com"
@@ -37,3 +34,10 @@ remote = true
 [triggers]
 crons = ["25 8,13,17 * * *"]
 
+[[routes]]
+pattern = "galerie.paccreation.fr"
+custom_domain = true
+
+[[routes]]
+pattern = "admin.paccreation.fr"
+custom_domain = true
