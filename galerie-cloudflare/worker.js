@@ -528,6 +528,8 @@ ${body}
 <script>
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');clearTimeout(t._x);t._x=setTimeout(()=>t.classList.remove('show'),2600)}
 async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(data)});const j=await r.json().catch(()=>({ok:r.ok}));if(!r.ok)throw new Error(j.error||'Erreur');return j}
+try{var _sk="sy:"+location.pathname+location.search;var _sv=sessionStorage.getItem(_sk);if(_sv!==null){sessionStorage.removeItem(_sk);var _pa=_sv.split(",");if(Date.now()-+_pa[0]<15000){addEventListener("load",function(){scrollTo(0,parseInt(_pa[1],10)||0);});}}document.addEventListener("submit",function(e){try{if(e.target&&e.target.tagName==="FORM")sessionStorage.setItem(_sk,Date.now()+","+scrollY);}catch(_){}});}catch(_){}
+document.addEventListener("DOMContentLoaded",function(){var best=null,bl=0;document.querySelectorAll("header.top a.btn").forEach(function(a){try{var p=new URL(a.href).pathname;if(location.pathname===p||location.pathname.indexOf(p+"/")===0){if(p.length>bl){best=a;bl=p.length;}}}catch(_){}});if(best){best.style.boxShadow="inset 0 -3px 0 var(--acc)";best.style.color="var(--acc2)";}});
 </script>
 </body></html>`;
 }
@@ -2046,6 +2048,7 @@ async function adminQuotes(q) {
 
 async function adminQuoteForm(q, src) {
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC`).all()).results;
+  const clientUsers = (await DB.prepare(`SELECT id, email, name, first_name, last_name FROM users WHERE role='client' ORDER BY id DESC LIMIT 400`).all()).results;
   const editId = src ? src.id : 0;
   let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "", address: "", first1: "", name1: "", first2: "", name2: "" };
   let leadId = "";
@@ -2090,7 +2093,8 @@ async function adminQuoteForm(q, src) {
     <p class="muted" style="margin-top:0">Remplissez les cases, cochez la formule et les options — le devis se construit tout seul. Une formule cochée remplit les lignes : <b>ensuite, les prix que tu changes dans les lignes ont toujours la priorité</b> (geste commercial), ils ne seront jamais écrasés.</p>
     <form method="post" action="${editId ? `/admin/devis/${editId}/edit` : "/admin/devis/new"}">
       <div class="row">
-        <div><label>Nom des clients *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
+        <input type="hidden" name="client_name" value="${esc(prefill.client_name)}">
+        <div style="flex:1 1 260px"><label>Rattacher à un compte client (optionnel)</label><select name="link_user"><option value="">— ne pas rattacher —</option>${clientUsers.map((u) => { const nb = ((u.first_name || "") + " " + (u.last_name || "")).trim() || u.name || ""; return `<option value="${u.id}"${prefill.client_email && u.email === prefill.client_email ? " selected" : ""}>${esc((nb ? nb + " — " : "") + u.email)}</option>`; }).join("")}</select></div>
         <div><label>Prénom 1</label><input name="prenom1" value="${esc(prefill.first1 || "")}"></div>
         <div><label>Nom 1</label><input name="nom1" value="${esc(prefill.name1 || "")}"></div>
         <div><label>Prénom 2</label><input name="prenom2" value="${esc(prefill.first2 || "")}"></div>
@@ -2138,6 +2142,16 @@ async function adminQuoteForm(q, src) {
     <div class="livetest"><span class="muted">${editId ? "Nouveau total" : "Total à valider"}</span><b id="liveTot">—</b><span class="muted" id="liveRem"></span><span class="muted" style="margin-left:12px">Acompte 20 % :</span><b id="liveAcompte">—</b></div>
   </div>
 </div>
+<script>
+document.addEventListener("submit", function (ev) {
+  var f = ev.target;
+  if (!f || !f.elements || f.elements.client_name === undefined || f.elements.prenom1 === undefined) return;
+  var cn = f.elements.client_name.value.trim();
+  var p1 = f.elements.prenom1.value.trim();
+  var p2 = f.elements.prenom2 ? f.elements.prenom2.value.trim() : "";
+  if (!cn && !p1 && !p2) { ev.preventDefault(); if (window.toast) toast("Indiquez au moins un prénom"); f.elements.prenom1.focus(); }
+});
+</script>
 <script>
 (function () {
   var F = document.querySelector('form');
@@ -3776,6 +3790,7 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
           const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise, address, first1, name1, first2, name2) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
             .bind(evId, nomFinal, em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise, String(f.address || "").slice(0, 200) || null, p1q || null, n1q || null, p2q || null, n2q || null).run();
           const qid = r.meta.last_row_id;
+          if (f.link_user) { const cu = await DB.prepare(`SELECT email, event_id FROM users WHERE id=? AND role='client'`).bind(+f.link_user).first(); if (cu) await DB.prepare(`UPDATE quotes SET client_email=?, event_id=COALESCE(event_id,?) WHERE id=?`).bind(cu.email, cu.event_id || null, qid).run(); }
           if (evId && f.save === "envoyé") await setStep(DB, evId, "devis", 1);
           if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(qid, +f.lead).run();
           if (em1) await inviteClient(em1, nomFinal, evId, em2);
@@ -3813,14 +3828,17 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
             const nomFinal = (p1q || p2q) ? ((p1q + " " + n1q + " & " + p2q + " " + n2q).replace(/\s+/g, " ").trim().slice(0, 120)) : String(f.client_name || "").trim().slice(0, 120);
             await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?, address=?, first1=?, name1=?, first2=?, name2=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
               .bind(nomFinal, em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, String(f.address || "").slice(0, 200) || null, p1q || null, n1q || null, p2q || null, n2q || null, x.id).run();
+            if (f.link_user) { const cu = await DB.prepare(`SELECT email, event_id FROM users WHERE id=? AND role='client'`).bind(+f.link_user).first(); if (cu) await DB.prepare(`UPDATE quotes SET client_email=?, event_id=COALESCE(event_id,?) WHERE id=?`).bind(cu.email, cu.event_id || null, x.id).run(); }
             // le contrat lié (non signé) suit le devis en direct
             await DB.prepare(`UPDATE contracts SET items=?, total=?, client_name=?, event_date=?, venue=? WHERE quote_id=? AND signed_at IS NULL`)
               .bind(JSON.stringify(items), total, nomFinal, f.event_date || null, String(f.venue || "").slice(0, 120) || null, x.id).run();
             if (em1) await inviteClient(em1, nomFinal, evId, em2);
             if (em1 && (p1q || p2q)) { try { await DB.prepare(`UPDATE users SET first_name=COALESCE(?, first_name), last_name=COALESCE(?, last_name), first2=COALESCE(?, first2), last2=COALESCE(?, last2), address=COALESCE(?, address) WHERE lower(email)=?`).bind(p1q || null, n1q || null, p2q || null, n2q || null, String(f.address || "").trim().slice(0, 200) || null, em1).run(); } catch { } }
-            return redirect(`/doc/q/${x.id}`);
+            return redirect(`/admin/devis/${x.id}/edit?ok=1`);
           }
-          return html(await adminQuoteForm(null, x));
+          let page = await adminQuoteForm(url.searchParams, x);
+          if (url.searchParams.get("ok")) page = page.replace("</body>", "<scr" + "ipt>addEventListener(\"load\",function(){toast(\"Modifications enregistrées\")});</scr" + "ipt></body>");
+          return html(page);
         }
         m = path.match(/^\/admin\/devis\/(\d+)\/status$/);
         if (m && isPost) {
