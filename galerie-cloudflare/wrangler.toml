@@ -35,9 +35,11 @@ remote = true
 crons = ["25 8,13,17 * * *"]
 
 [[routes]]
-pattern = "galerie.paccreation.fr"
+pattern = "galerie.pacreation.fr"
 custom_domain = true
+zone_name = "pacreation.fr"
 
 [[routes]]
-pattern = "admin.paccreation.fr"
+pattern = "admin.pacreation.fr"
 custom_domain = true
+zone_name = "pacreation.fr"
