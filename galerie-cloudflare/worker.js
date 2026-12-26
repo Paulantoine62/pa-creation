@@ -388,6 +388,7 @@ header.top .mn>*{flex:0 0 auto}
 .btn.ghost{background:transparent;border:1.5px solid var(--ink);color:var(--ink)}
 .btn.ghost:hover{background:var(--ink);color:#fff}
 .btn.small{padding:.38rem .75rem;font-size:.72rem}
+td.rowacts{white-space:normal}.rowacts .btn.small{margin:.18rem .12rem}.rowacts form{display:inline;margin:0}
 .badge{text-transform:uppercase;letter-spacing:.08em;font-size:.7rem}
 h1,h2,h3{letter-spacing:.01em}
 .welcome{border-left:3px solid var(--acc);background:#fbf7ef;padding:.9rem 1.1rem;border-radius:0 10px 10px 0;font-style:italic;color:#4a4238;margin:0 0 1.1rem}
@@ -2029,7 +2030,7 @@ async function adminQuotes(q) {
     <td>${x.event_id ? `<a href="/admin/event/${x.event_id}">Événement #${x.event_id}</a>` : `<span class="muted">non relié</span>`}</td>
     <td style="white-space:nowrap"><b>${money(x.total || itemsTotal(parseItems(x.items)))}</b>${+x.remise > 0 ? ` <span class="muted" style="font-size:.78rem">remise ${String(+x.remise).replace(".", ",")} %</span>` : ""}</td>
     <td>${pillStatus(x.status)}</td>
-    <td style="text-align:right;white-space:nowrap">
+    <td class="rowacts" style="text-align:right">
       <a class="btn small ghost" href="/doc/q/${x.id}">Ouvrir</a>
       <a class="btn small" href="/admin/devis/${x.id}/edit">Modifier</a>
       ${x.signed_at ? "" : `<a class="btn small" href="/doc/q/${x.id}">Envoyer pour signature</a>`}
