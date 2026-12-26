@@ -1648,7 +1648,7 @@ async function adminReseaux(url) {
         <a class="btn ghost small" href="/admin/reseaux?mois=${moisCour}">aujourd'hui</a>
         <a class="btn ghost small" href="/admin/reseaux?mois=${moisSuiv}">→</a>
         <a class="btn small" href="/admin/reseaux/nouveau">Programmer une publication</a>
-        <a class="btn ghost small" href="/admin/reseaux/brancher">Comptes</a>
+        <a class="btn ghost small" href="https://business.facebook.com" target="_blank" rel="noopener">Meta Business Suite ↗</a>
       </div>
     </div>
     ${reseauxCalendrier(y, mo, parJour)}
