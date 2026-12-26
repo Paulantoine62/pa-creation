@@ -944,7 +944,7 @@ function loginPage(msg) {
     <input id="code" name="code" required style="text-transform:uppercase;letter-spacing:.25em;font-weight:700" maxlength="12">
     <p style="margin-top:1rem"><button class="btn" type="submit">Accéder aux photos</button></p>
   </form>
-  <p class="muted" style="margin-top:1rem">Besoin d'aide ? <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a></p>
+  <p class="muted" style="margin-top:1rem">Besoin d'aide ? <a href="mailto:contact@${"pa" + "creation"}.fr">contact@${"pa" + "creation"}.fr</a></p>
   <p class="muted" style="font-size:.8rem;margin:.6rem 0 0">Échanges chiffrés (SSL) · mots de passe hachés · photos stockées en Union européenne · <a href="/legal">mentions &amp; confidentialité</a></p>
 </div></section>
 <script>function tab(n){document.getElementById('f1').style.display=n===1?'':'none';document.getElementById('f2').style.display=n===2?'':'none';document.getElementById('tb1').classList.toggle('on',n===1);document.getElementById('tb2').classList.toggle('on',n===2)}</script>`);
@@ -956,7 +956,7 @@ function legalPage() {
   <div class="card">
     <h3>Mentions légales</h3>
     <p><b>P.A. Création</b> — entreprise individuelle de photographie, Paul Antoine, Saint-Omer (62), France.<br>
-    E-mail : <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> · Tél / WhatsApp : 06 72 51 52 68 · SIRET : 909 041 378 00011.</p>
+    E-mail : <a href="mailto:contact@${"pa" + "creation"}.fr">contact@${"pa" + "creation"}.fr</a> · Tél / WhatsApp : 06 72 51 52 68 · SIRET : 909 041 378 00011.</p>
     <p>Hébergement de cette galerie : Cloudflare Inc. — exécution et stockage sur centres de données de l'<b>Union européenne</b>. Site vitrine : GitHub Pages.</p>
     <p>Photographies : © P.A. Création — toute reproduction ou diffusion sans accord écrit est interdite (Code de la propriété intellectuelle). Les fichiers livrés sont cédés pour usage privé uniquement.</p>
   </div>
@@ -969,7 +969,7 @@ function legalPage() {
       <li><b>Sécurité</b> : chiffrement SSL/TLS sur toutes les pages, accès protégé par identifiant ou code, serveurs européens.</li>
       <li><b>Durée</b> : galerie et photos supprimées après livraison et clôture de la prestation (sur simple demande également).</li>
     </ul>
-    <p>Vos droits (accès, rectification, effacement, opposition) : écrivez à <a href="mailto:contact.pacreation@gmail.com">contact.pacreation@gmail.com</a> — réponse sous 30 jours. Réclamation possible auprès de la CNIL (cnil.fr).</p>
+    <p>Vos droits (accès, rectification, effacement, opposition) : écrivez à <a href="mailto:contact@${"pa" + "creation"}.fr">contact@${"pa" + "creation"}.fr</a> — réponse sous 30 jours. Réclamation possible auprès de la CNIL (cnil.fr).</p>
   </div>
   <p><a href="/">← Retour à la connexion</a></p>
 </div>`, { who: "Informations légales" });
@@ -3005,7 +3005,8 @@ export default {
         const ac = Math.round((q.total || 0) * 0.2);
         const SK = await getSetting("stripe", "");
         const ref = `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`;
-        const ibanForm = `<form method="post" action="/acompte-iban/${esc(q.token)}" style="margin:1rem 0 0"><button class="btn ghost" type="submit">Demander les coordonnées pour un virement</button></form>`;
+        const ribTxt = await getSetting("rib", "");
+        const ibanForm = ribTxt ? `<div style="margin:1rem 0 0;background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:.9rem 1rem;text-align:left"><b>Par virement</b><pre id="ribtxt" style="white-space:pre-wrap;font-family:inherit;font-size:.85rem;margin:.5rem 0">${esc(ribTxt)}</pre><button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('ribtxt').textContent);toast('Coordonnées copiées')">Copier les coordonnées</button></div>` : `<form method="post" action="/acompte-iban/${esc(q.token)}" style="margin:1rem 0 0"><button class="btn ghost" type="submit">Demander les coordonnées pour un virement</button></form>`;
         if (!SK || !SK.startsWith("sk_")) return html(layout("Paiement", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto"><h2>Payer l'acompte (${money(ac)})</h2><p class="muted">Le paiement par carte sera activé sous peu par votre photographe. En attendant, un virement fonctionne très bien :</p>${ibanForm}</div></div>`));
         const params = new URLSearchParams();
         params.set("mode", "payment");
@@ -3146,7 +3147,7 @@ ${slots.length ? `<form method="post">${slots.map((s, ix) => `<label style="disp
 <h3 style="margin-bottom:.3rem">Il ne reste plus qu'une formalité : l'acompte</h3>
 <p class="muted" style="margin-top:0">Pour réserver définitivement la date : <b style="color:var(--ink)">${money(acPay)}</b> (20 % du devis). Le solde se règle comme indiqué au contrat.</p>
 ${SET2.stripe ? `<p style="margin:.8rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/payer/${esc(q2.token)}">Payer l'acompte de ${money(acPay)} par carte bancaire</a> <span class="muted" style="font-size:.8rem">Paiement sécurisé — Visa, Mastercard, American Express.</span></p>` : `<p style="margin:.8rem 0 0"><b>Par carte bancaire :</b> le paiement en ligne arrive très bientôt — votre photographe vous confirmera le moyen de règlement.</p>`}
-<form method="post" action="/acompte-iban/${esc(q2.token)}" style="margin:.7rem 0 0"><button class="btn ghost small" type="submit">Préférez-vous un virement ? Demander les coordonnées bancaires</button></form>
+${SET2.rib ? `<div style="margin:.8rem 0 0;background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:.9rem 1rem"><b>Ou par virement</b><pre id="ribtxt" style="white-space:pre-wrap;font-family:inherit;font-size:.85rem;margin:.5rem 0">${esc(SET2.rib)}</pre><button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('ribtxt').textContent);toast('Coordonnées copiées')">Copier les coordonnées</button></div>` : ""}
 ${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/sign/${esc(cNext.token)}">Signer votre contrat maintenant</a> <span class="muted" style="font-size:.8rem">2 minutes, tout est expliqué dans le document.</span></p>` : ""}
 <p style="margin:1.2rem 0 0"><a class="btn ghost" href="/tutoriel">Découvrir le fonctionnement de votre espace (2 minutes)</a></p>
 <p style="margin:1rem 0 0"><a class="btn" href="/espace">Voir mon espace</a> <a class="btn ghost" href="/">Retour au portail</a></p>
