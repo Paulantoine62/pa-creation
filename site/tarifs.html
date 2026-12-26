@@ -135,9 +135,30 @@
       <div class="form-card reveal">
         <h2 class="center" style="font-size:1.6rem">Devis gratuit</h2>
         <form id="devis-form" novalidate>
+          <input type="hidden" name="v" value="2">
+          <div class="field-row">
+            <div class="field">
+              <label for="f-prenom1">Prénom du marié ou de la mariée (1)</label>
+              <input id="f-prenom1" name="prenom1" type="text" autocomplete="given-name" required>
+            </div>
+            <div class="field">
+              <label for="f-nom1">Nom</label>
+              <input id="f-nom1" name="nom1" type="text" autocomplete="family-name" required>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="f-prenom2">Prénom du marié ou de la mariée (2)</label>
+              <input id="f-prenom2" name="prenom2" type="text" required>
+            </div>
+            <div class="field">
+              <label for="f-nom2">Nom</label>
+              <input id="f-nom2" name="nom2" type="text" required>
+            </div>
+          </div>
           <div class="field">
-            <label for="f-noms">Prénoms des futurs mariés</label>
-            <input id="f-noms" name="noms" type="text" autocomplete="name" required>
+            <label for="f-adresse">Votre adresse (obligatoire pour le devis et le contrat)</label>
+            <input id="f-adresse" name="adresse" type="text" autocomplete="street-address" required>
           </div>
           <div class="field-row">
             <div class="field">
@@ -225,7 +246,7 @@
     <div class="footer-bottom"><span class="muted"><a href="mentions-legales.html">Mentions légales</a> · <a href="confidentialite.html">Confidentialité</a> · <a href="cgv.html">CGV</a></span></div>
 </footer>
 
-<script src="assets/js/main.js?v=3" defer></script>
+<script src="assets/js/main.js?v=4" defer></script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "e1714bc734b44496aeba0938b7cea97b"}'></script><!-- End Cloudflare Web Analytics -->
 </body>
 </html>

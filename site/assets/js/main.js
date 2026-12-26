@@ -54,7 +54,7 @@
 
   /* --- Lightbox des realisations : fonctionne aussi avec les photos chargees en ligne --- */
   var box = null, current = 0;
-  function figList() { return Array.prototype.slice.call(document.querySelectorAll(".masonry figure[data-full]")); }
+  function figList() { return Array.prototype.slice.call(document.querySelectorAll(".masonry figure[data-full], figure.zoomable[data-full]")); }
   function ensureBox() {
     if (box) return;
     box = document.createElement("div");
@@ -95,7 +95,7 @@
   function open(i) { ensureBox(); show(i); box.classList.add("open"); document.body.style.overflow = "hidden"; }
   function close() { box.classList.remove("open"); document.body.style.overflow = ""; }
   document.addEventListener("click", function (e) {
-    var f = e.target && e.target.closest ? e.target.closest(".masonry figure[data-full]") : null;
+    var f = e.target && e.target.closest ? e.target.closest(".masonry figure[data-full], figure.zoomable[data-full]") : null;
     if (!f) return;
     e.preventDefault();
     open(figList().indexOf(f));
@@ -114,16 +114,28 @@
       var d = new FormData(form);
       var isEn = (document.documentElement.lang || "fr").indexOf("en") === 0;
       var btn = form.querySelector('button[type="submit"], button:not([type])');
+      var oblig = ["prenom1", "nom1", "prenom2", "nom2", "adresse"];
+      var manquant = oblig.some(function (n) { return !(d.get(n) || "").trim(); });
+      if (manquant) {
+        var note0 = document.getElementById("form-note");
+        if (note0) note0.innerHTML = isEn
+          ? "Please fill in both first names, both last names and your address — they are required for the quote."
+          : "Merci de compléter les deux prénoms, les deux noms et votre adresse : ce sont des informations obligatoires pour établir le devis.";
+        return;
+      }
       if (btn) { btn.disabled = true; btn.textContent = isEn ? "Sending…" : "Envoi…"; }
+      d.append("v", "2");
       function mailtoFallback() {
         var L = isEn
           ? ["Names of the couple: ", "Phone: ", "Email: ", "Wedding date: ", "City or venue: "]
           : ["Prénoms des futurs mariés : ", "Téléphone : ", "E-mail : ", "Date du mariage : ", "Ville ou lieu : "];
         var lines = [
-          L[0] + (d.get("noms") || "—"), L[1] + (d.get("tel") || "—"), L[2] + (d.get("email") || "—"),
+          L[0] + ((d.get("prenom1") || "") + " " + (d.get("nom1") || "") + " & " + (d.get("prenom2") || "") + " " + (d.get("nom2") || "")).trim(),
+          "Adresse : " + (d.get("adresse") || "—"),
+          L[1] + (d.get("tel") || "—"), L[2] + (d.get("email") || "—"),
           L[3] + (d.get("date") || "—"), L[4] + (d.get("lieu") || "—"), "", d.get("message") || ""
         ];
-        var subject = (isEn ? "Wedding quote request — " : "Demande de devis mariage — ") + (d.get("noms") || "P.A. Création");
+        var subject = (isEn ? "Wedding quote request — " : "Demande de devis mariage — ") + ((d.get("prenom1") || "") + " & " + (d.get("prenom2") || "")).trim() || "P.A. Création";
         window.location.href = "mailto:" + CONTACT_EMAIL + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(lines.join("\n"));
         var note2 = document.getElementById("form-note");
         if (note2) note2.textContent = isEn

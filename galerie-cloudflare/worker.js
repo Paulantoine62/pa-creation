@@ -213,8 +213,8 @@ async function ensureContractForQuote(q) {
   if (!q) return null;
   const ex = await DB.prepare(`SELECT id FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(q.id).first();
   if (ex) return ex.id;
-  const r = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, event_date, venue, acompte_pct, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(q.id, q.event_id, q.client_name, q.client_email, q.client_phone || null, q.event_date || null, q.venue || null, 20, q.items, q.total || itemsTotal(parseItems(q.items)), rnd(12)).run();
+  const r = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, event_date, venue, acompte_pct, items, total, token, address) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(q.id, q.event_id, q.client_name, q.client_email, q.client_phone || null, q.event_date || null, q.venue || null, 20, q.items, q.total || itemsTotal(parseItems(q.items)), rnd(12), q.address || null).run();
   return r.meta.last_row_id;
 }
 /* copie signée rangée dans le dossier R2 de l'événement */
@@ -254,6 +254,9 @@ async function ensureDb(env) {
   try { await env.DB.prepare(`ALTER TABLE site_photos ADD COLUMN visible INTEGER DEFAULT 1`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN relance1 TEXT`).run(); } catch { }
   try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN relance2 TEXT`).run(); } catch { }
+  try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN address TEXT`).run(); } catch { }
+  for (const col of ["first1 TEXT", "name1 TEXT", "first2 TEXT", "name2 TEXT", "address TEXT"]) { try { await env.DB.prepare(`ALTER TABLE leads ADD COLUMN ${col}`).run(); } catch { } }
+  try { await env.DB.prepare(`CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE site_photos SET album = replace(album, char(157), char(45)) WHERE album LIKE '%' || char(157) || '%'`).run(); } catch { }
   try { await env.DB.prepare(`UPDATE agenda SET notes = replace(notes, char(157), char(45)) WHERE notes LIKE '%' || char(157) || '%'`).run(); } catch { }
   try {
@@ -610,11 +613,12 @@ async function espacePage(s) {
   const nowLabel = firstTodo >= 0 ? STEP_DEFS[firstTodo][1] : "";
   const docs = [];
   quotes.forEach(q => docs.push({ t: "Devis", n: `DEV-${(q.created || "").slice(0, 4)}-${String(q.id).padStart(3, "0")}`, s: q.signed_at ? "signé ✓" : q.status, u: `/doc/q/${q.id}`, signer: (!q.signed_at && (q.status === "envoyé" || q.status === "accepté") && q.token) ? `/signq/${q.token}` : "", arch: q.signed_key ? `/archive/q/${q.id}` : "" }));
-  contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: c.signed_at ? `/doc/c/${c.id}` : `/sign/${c.token}`, signer: "", arch: c.signed_key ? `/archive/c/${c.id}` : "" }));
+  contracts.forEach(c => docs.push({ t: "Contrat", n: `CONTRAT-${String(c.id).padStart(3, "0")}`, s: c.signed_at ? "signé ✓" : "à signer", u: `/doc/c/${c.id}`, signer: c.signed_at ? "" : `/sign/${c.token}`, arch: c.signed_key ? `/archive/c/${c.id}` : "" }));
   invoices.forEach(i => docs.push({ t: "Facture", n: `FAC-${(i.created || "").slice(0, 4)}-${String(i.id).padStart(3, "0")}`, s: i.status, u: `/doc/f/${i.id}`, signer: "", arch: "" }));
+  const pendingSign = [...quotes.filter(q => !q.signed_at && q.token && (q.status === "envoyé" || q.status === "accepté")).map(q => ({ t: "devis", u: `/signq/${q.token}` })), ...contracts.filter(c => !c.signed_at && c.token).map(c => ({ t: "contrat", u: `/sign/${c.token}` }))];
   const ANCH = { Devis: "devis", Contrat: "contrat", Facture: "facture" };
   const seenT = {};
-  const docsHtml = docs.length ? docs.map(d => { const a = !seenT[d.t] ? (ANCH[d.t] || "") : ""; seenT[d.t] = 1; return `<tr${a ? ` id="${a}"` : ""}><td><b>${d.t}</b></td><td>${d.n}</td><td>${pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`; }).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
+  const docsHtml = docs.length ? docs.map(d => { const a = !seenT[d.t] ? (ANCH[d.t] || "") : ""; seenT[d.t] = 1; return `<tr${a ? ` id="${a}"` : ""}><td><b>${d.t}</b></td><td>${d.n}</td><td>${d.signer ? `<a href="${d.signer}" style="text-decoration:none">${pillStatus(d.s)}</a>` : pillStatus(d.s)}</td><td style="text-align:right;white-space:nowrap">${d.signer ? `<a class="btn small" style="background:#0d0d0f;color:#e9c96b;border:0" href="${d.signer}">Signer</a> ` : ""}<a class="btn small ghost" href="${d.u}">Ouvrir</a>${d.arch ? ` <a class="btn small ghost" href="${d.arch}">Copie signée</a>` : ""}</td></tr>`; }).join("") : `<tr><td class="muted" colspan="4">Rien pour l'instant — votre devis apparaîtra ici.</td></tr>`;
   const waLink = (t) => `https://wa.me/${WHATS}?text=${encodeURIComponent("Bonjour Paul, c'est " + (u.name || u.email) + (ev ? " (dossier " + ev.couple + ")" : "") + ". " + t)}`;
   const firstName = prenoms(ev, u);
   let cd = null;
@@ -636,6 +640,7 @@ async function espacePage(s) {
     <p class="muted" style="margin-bottom:.6rem">Votre mariage du ${esc(String(ev.wedding_date).slice(8, 10) + "/" + String(ev.wedding_date).slice(5, 7) + "/" + String(ev.wedding_date).slice(0, 4))} est passé — je trie, je sélectionne et je retouche déjà vos plus belles images. La galerie s'ouvrira ici même dès la livraison — vous recevrez un e-mail.</p>
     <p style="margin:0" class="muted">L'avis Google ne vous sera demandé qu'une fois la galerie ouverte — chaque chose en son temps, les photos d'abord.</p>
   </div>` : ""}
+  ${pendingSign.length ? `<div class="card" style="border:1.5px solid var(--acc);background:#fbf4e4"><h3 style="margin-top:0">Un document vous attend</h3><p class="muted" style="margin:.2rem 0 .8rem">Ouvrez-le et tapez vos prénoms en bas de page : c'est signé en 30 secondes, sans rien installer.</p><p style="margin:0">${pendingSign.map(x => `<a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0;margin:0 .5rem .4rem 0" href="${x.u}">Signer mon ${x.t}</a>`).join("")}</p></div>` : ""}
   ${ev ? `<div class="card"><h3>Où en est votre prestation ?</h3><div class="tl">${tl}</div>
     ${nowLabel ? `<p class="muted" style="margin-bottom:0"><b style="color:var(--ink)">« ${esc(nowLabel)} »</b> — c'est l'étape que je traite en ce moment. ${firstTodo > 0 ? "Les étapes validées à gauche sont terminées." : "Tout commence ici."} Besoin d'un renseignement entre-temps ? <a href="${waLink(`Où en est « ${nowLabel} » ?`)}" target="_blank" rel="noopener">Écrire sur WhatsApp</a> ou <a href="${mailLink(`Où en est « ${nowLabel} » ?`)}">par e-mail</a>.</p>` : `<p class="muted" style="margin-bottom:0">Toutes les étapes sont validées — merci pour votre confiance.</p>`}
   </div>` : ""}
@@ -840,9 +845,9 @@ function docContractPage(c, signedView, isAdmin) {
     <p style="margin-top:.8rem;text-transform:uppercase;letter-spacing:.05em">Il a été expressément convenu et accepté ce qui suit :</p>
   </div>
   <h2>Article 1 <span>– Objet du contrat</span></h2>
-  <p>Les Clients mandater le Photographe pour réaliser une séance photographique mariage de ${f(c.duree, "X")} heures.</p>
+  <p>Les Clients mandatent le Photographe pour le reportage photographique de leur mariage, selon les prestations convenues ensemble et détaillées au devis accepté.</p>
   <h2>Article 2 <span>– Déroulement de la prestation</span></h2>
-  <p>La prestation sera réalisée le ${f(c.event_date, "00/00/0000")}, à ${f(c.venue, "[nom de la ville]")} de ${f(c.start_t, "00:00")} à ${f(c.end_t, "00:00")}.</p>
+  <p>La prestation sera réalisée le ${f(c.event_date, "00/00/0000")}, à ${f(c.venue, "[nom de la ville]")}. Les horaires d'intervention suivent le déroulé convenu ensemble : préparatifs, cérémonies, séance de couple, vin d'honneur et soirée ; la couverture s'achève au dessert, celui-ci étant servi jusqu'à 2 h du matin maximum.</p>
   <h2>Article 3 <span>– Prix</span></h2>
   <p>La prestation sera réalisée pour un prix de ${f(money(total), "X €")}${remNote}.</p>
   <p>Il comprend les frais de déplacement, le travail de prise de vue et le travail de postproduction.</p>
@@ -1907,7 +1912,7 @@ async function metaEnvoyer(p, origin) {
 }
 
 /* ================= Devis & Factures (admin) ================= */
-const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
+const ADMIN_NAV = `<a class="btn ghost small" href="/admin">Événements</a> <a class="btn ghost small" href="/admin/ca">Chiffre d'affaires</a> <a class="btn ghost small" href="/admin/settings">Paiements</a> <a class="btn ghost small" href="/admin/contacts">Contacts</a> <a class="btn ghost small" href="/admin/demandes">Demandes</a> <a class="btn ghost small" href="/admin/devis">Devis</a> <a class="btn ghost small" href="/admin/factures">Factures</a> <a class="btn ghost small" href="/admin/users">Utilisateurs</a> <a class="btn ghost small" href="/admin/reseaux">Réseaux</a> <a class="btn ghost small" href="/admin/site">Site</a> <a class="btn ghost small" href="/admin/account">Mon compte</a>`;
 
 function quoteRef(x) { return `DEV-${(x.created || "").slice(0, 4)}-${String(x.id).padStart(3, "0")}`; }
 function conRow(x) {
@@ -2029,13 +2034,13 @@ async function adminQuotes(q) {
 async function adminQuoteForm(q, src) {
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC`).all()).results;
   const editId = src ? src.id : 0;
-  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "" };
+  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "", address: "" };
   let leadId = "";
   if (src) {
     prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "", remise: +src.remise || "" };
   } else if (q && q.get("copy")) {
     const cp = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+q.get("copy")).first();
-    if (cp) prefill = { items: parseItems(cp.items), client_name: cp.client_name || "", client_email: cp.client_email || "", client_phone: cp.client_phone || "", client_email2: cp.client_email2 || "", client_phone2: cp.client_phone2 || "", event_date: cp.event_date || "", venue: cp.venue || "", event_id: cp.event_id || "", notes: cp.notes || "", remise: +cp.remise || "" };
+    if (cp) prefill = { items: parseItems(cp.items), client_name: cp.client_name || "", address: cp.address || "", client_email: cp.client_email || "", client_phone: cp.client_phone || "", client_email2: cp.client_email2 || "", client_phone2: cp.client_phone2 || "", event_date: cp.event_date || "", venue: cp.venue || "", event_id: cp.event_id || "", notes: cp.notes || "", remise: +cp.remise || "" };
   }
   if (q && q.get("e")) prefill.event_id = q.get("e");
   if (!src && q && q.get("lead")) {
@@ -2047,6 +2052,7 @@ async function adminQuoteForm(q, src) {
       prefill.client_phone = prefill.client_phone || ld.phone || "";
       prefill.event_date = prefill.event_date || ld.ev_date || "";
       prefill.venue = prefill.venue || ld.place || "";
+      prefill.address = prefill.address || ld.address || "";
       if (!prefill.notes && ld.msg) prefill.notes = "Demande du site : " + ld.msg;
     }
   }
@@ -2079,6 +2085,7 @@ async function adminQuoteForm(q, src) {
       <div class="row">
         <div><label>Date du mariage / prestation</label><input name="event_date" type="date" value="${esc(prefill.event_date)}"></div>
         <div><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
+        <div><label>Adresse des clients</label><input name="address" value="${esc(prefill.address || "")}" placeholder="12 rue des Lilas, 62500 Saint-Omer"></div>
         <div><label>Supplément kilométrique (km au-delà des 50 km offerts)</label><input name="km" id="kmF" type="number" min="0" max="2000" step="1" value="${kmPre}" placeholder="0"></div>
         <div><label>Remise (%) (facultatif)</label><input name="remise" id="remF" type="number" min="0" max="90" step="1" value="${prefill.remise === "" ? "" : prefill.remise}" placeholder="0"></div>
       </div>
@@ -2228,7 +2235,7 @@ async function adminContratForm(devisId) {
         <div><label>Clients (noms) *</label><input name="client_name" required value="${esc(x.client_name || "")}"></div>
         <div><label>Téléphone</label><input name="phone" value="${esc(x.client_phone || "")}"></div>
       </div>
-      <label>Demeurants (adresse des clients)</label><input name="address" placeholder="12 rue des Lilas, 62500 Saint-Omer">
+      <label>Demeurants (adresse des clients)</label><input name="address" value="${esc(x.address || "")}" placeholder="12 rue des Lilas, 62500 Saint-Omer">
       <div class="row">
         <div><label>Date du mariage</label><input name="event_date" type="date" value="${esc(x.event_date || "")}"></div>
         <div><label>Lieu / ville</label><input name="venue" value="${esc(x.venue || "")}"></div>
@@ -2790,7 +2797,13 @@ export default {
         try { f = await formFields(); } catch { f = {}; }
         const CORSH = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
         if (String(f.hp || "").length) return new Response(JSON.stringify({ ok: true }), { headers: CORSH }); // piège à robots
-        const nom = String(f.noms || f.name || "").trim().slice(0, 120);
+        const p1 = String(f.prenom1 || "").trim().slice(0, 60);
+        const n1 = String(f.nom1 || "").trim().slice(0, 60);
+        const p2 = String(f.prenom2 || "").trim().slice(0, 60);
+        const n2 = String(f.nom2 || "").trim().slice(0, 60);
+        const adr = String(f.adresse || "").trim().slice(0, 200);
+        if (String(f.v || "") === "2" && (!p1 || !n1 || !p2 || !n2 || !adr)) return new Response(JSON.stringify({ ok: false, error: "les prénoms, les noms et l'adresse sont obligatoires" }), { status: 400, headers: CORSH });
+        const nom = (p1 || p2) ? ((p1 + " " + (n1 || "") + " & " + p2 + " " + (n2 || "")).replace(/\s+/g, " ").trim().slice(0, 120)) : String(f.noms || f.name || "").trim().slice(0, 120);
         const mail = String(f.email || "").toLowerCase().trim().slice(0, 120);
         const tel = String(f.tel || f.phone || "").trim().slice(0, 30);
         if (!nom || (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) && tel.length < 6)) return new Response(JSON.stringify({ ok: false, error: "champs insuffisants" }), { status: 400, headers: CORSH });
@@ -2800,8 +2813,8 @@ export default {
         const dDate = String(f.date || "").slice(0, 10) || null;
         const dLieu = String(f.lieu || f.place || "").slice(0, 120) || null;
         const dMsg = String(f.message || f.msg || "").slice(0, 2000) || null;
-        const ins = await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, ip) VALUES (?,?,?,?,?,?,?)`)
-          .bind(nom, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) ? mail : null, tel || null, dDate, dLieu, dMsg, ip).run();
+        const ins = await DB.prepare(`INSERT INTO leads (name, email, phone, ev_date, place, msg, ip, first1, name1, first2, name2, address) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .bind(nom, /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) ? mail : null, tel || null, dDate, dLieu, dMsg, ip, p1 || null, n1 || null, p2 || null, n2 || null, adr || null).run();
         /* alerte e-mail immediate au photographe — la demande est toujours enregistre, le mail ne remplace rien */
         try {
           const EMAIL = ENV && ENV.EMAIL;
@@ -2810,6 +2823,7 @@ export default {
               "Nouvelle demande de devis recue sur pacreation.fr",
               "",
               "Couple : " + nom,
+              "Adresse : " + (adr || ""),
               "Telephone : " + (tel || "—"),
               "E-mail : " + (mail || "—"),
               "Date du mariage : " + (dDate || "—"),
@@ -3003,7 +3017,20 @@ export default {
         const key = await archiveSignedDoc("q", q2, docQuotePage(q2, false));
         if (key) await DB.prepare(`UPDATE quotes SET signed_key=? WHERE id=?`).bind(key, q.id).run();
         await ensureContractForQuote(q2);
-        return html(layout("Devis signé", `<div class="wrap" style="padding:3rem"><div class="card center" style="max-width:560px;margin:0 auto"><h2>Devis signé ✓</h2><p>Merci ! Votre photographe est prévenu instantanément et réservera la date. La copie signée est rangée dans votre dossier, dans votre espace client.</p><p class="muted">Votre <b>contrat</b> vient d'être créé automatiquement : retrouvez-le dans l'onglet « Vos documents » de votre espace pour le consulter et le signer à votre tour.</p><p><a class="btn" href="/espace">Voir mon espace</a> <a class="btn ghost" href="/">Retour au portail</a></p></div></div>`));
+        const cNext = await DB.prepare(`SELECT * FROM contracts WHERE quote_id=? ORDER BY id DESC LIMIT 1`).bind(q.id).first();
+        const SET2 = {}; (await DB.prepare(`SELECT k, v FROM settings`).all()).results.forEach(r => { SET2[r.k] = r.v; });
+        const acPay = Math.round((q2.total || 0) * 0.2);
+        return html(layout("Devis signé", `<div class="wrap" style="padding:2.5rem 1rem"><div class="card" style="max-width:660px;margin:0 auto">
+<h2 style="margin-top:0">Devis signé ✓</h2>
+<p>Merci ! Votre photographe est prévenu instantanément et réserve votre date. La copie signée est rangée dans votre espace client, onglet « Vos documents ».</p>
+<h3 style="margin-bottom:.3rem">Il ne reste plus qu'une formalité : l'acompte</h3>
+<p class="muted" style="margin-top:0">Pour réserver définitivement la date : <b style="color:var(--ink)">${money(acPay)}</b> (20 % du devis). Le solde se règle comme indiqué au contrat.</p>
+${SET2.rib ? `<div style="background:#eef3fa;border:1px solid var(--blue);border-radius:10px;padding:.9rem 1rem"><b>Par virement</b><pre id="ribtxt" style="white-space:pre-wrap;font-family:inherit;font-size:.85rem;margin:.5rem 0">${esc(SET2.rib)}</pre><button class="btn small ghost" onclick="navigator.clipboard.writeText(document.getElementById('ribtxt').textContent);toast('Coordonnées copiées')">Copier les coordonnées</button></div>` : `<p style="margin:.4rem 0"><b>Par virement :</b> votre photographe vous transmettra ses coordonnées bancaires.</p>`}
+${SET2.carte ? `<p style="margin:.7rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/espace">Payer par carte</a></p>` : ""}
+${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style="background:#0d0d0f;color:#e9c96b;border:0" href="/sign/${esc(cNext.token)}">Signer votre contrat maintenant</a> <span class="muted" style="font-size:.8rem">2 minutes, tout est expliqué dans le document.</span></p>` : ""}
+<p style="margin:1.2rem 0 0"><a class="btn ghost" href="/tutoriel">Découvrir le fonctionnement de votre espace (2 minutes)</a></p>
+<p style="margin:1rem 0 0"><a class="btn" href="/espace">Voir mon espace</a> <a class="btn ghost" href="/">Retour au portail</a></p>
+</div></div>`));
       }
       m = path.match(/^\/archive\/(q|c)\/(\d+)$/);
       if (m) {
@@ -3199,6 +3226,22 @@ export default {
       if (path.startsWith("/admin")) {
         if (!s || s.role !== "admin") return redirect("/");
         if (path === "/admin" || path === "/admin/") return new Response(await adminHome(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        if (path === "/admin/settings") {
+          if (isPost) {
+            const fs2 = await formFields();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('rib', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(String(fs2.rib || "").slice(0, 2000)).run();
+            await DB.prepare(`INSERT INTO settings (k, v) VALUES ('carte', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(fs2.carte ? "1" : "").run();
+            return redirect("/admin/settings");
+          }
+          const SET0 = {}; (await DB.prepare(`SELECT k, v FROM settings`).all()).results.forEach(r => { SET0[r.k] = r.v; });
+          return html(layout("Moyens de paiement", `<div class="wrap" style="padding:1.6rem 1rem;max-width:760px">
+<h2 style="margin-top:0">Moyens de paiement</h2>
+<p class="muted">Ces informations s'affichent aux clients juste après la signature de leur devis, dans la page « régler l'acompte ».</p>
+<form method="post" class="card"><label>Coordonnées de virement (IBAN + titulaire, telles qu'affichées aux clients)</label>
+<textarea name="rib" rows="5" placeholder="IBAN : FR76 ....&#10;Titulaire : PA Création — Paul Antoine">${esc(SET0.rib || "")}</textarea>
+<label style="margin-top:.9rem;display:flex;gap:.5rem;align-items:center;font-weight:500"><input type="checkbox" name="carte" value="1" style="width:auto" ${SET0.carte ? "checked" : ""}/> Proposer le paiement par carte (à cocher quand Stripe sera branché)</label>
+<p style="margin:1rem 0 0"><button class="btn">Enregistrer</button></p></form></div>`, { nav: ADMIN_NAV, logout: true }));
+        }
         m = path.match(/^\/admin\/ca(?:\/(\d{4}))?$/);
         if (m) return new Response(await adminCA(m[1]), { headers: { "Content-Type": "text/html; charset=utf-8" } });
         if (path === "/admin/contacts") return new Response(await adminContacts(), { headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -3551,15 +3594,15 @@ export default {
               .bind(em1 || "§", em1 || "§", em2 || "§", em2 || "§").first();
             if (owner) evId = owner.event_id;
           }
-          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise).run();
+          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise, address) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise, String(f.address || "").slice(0, 200) || null).run();
           const qid = r.meta.last_row_id;
           if (evId && f.save === "envoyé") await setStep(DB, evId, "devis", 1);
           if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(qid, +f.lead).run();
           if (em1) await inviteClient(em1, f.client_name, evId, em2);
           if (f.make_contrat) {
             const c = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, address, event_date, venue, acompte_pct, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 20, JSON.stringify(items), total, rnd(12)).run();
+              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, String(f.address || "").slice(0, 200) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 20, JSON.stringify(items), total, rnd(12)).run();
             await DB.prepare(`UPDATE quotes SET status='contrat' WHERE id=?`).bind(qid).run();
             return redirect(`/doc/c/${c.meta.last_row_id}`);
           }
@@ -3583,8 +3626,8 @@ export default {
               if (owner) evId = owner.event_id;
             }
             const wasSigned = !!x.signed_at;
-            await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
-              .bind(String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, x.id).run();
+            await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?, address=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
+              .bind(String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, String(f.address || "").slice(0, 200) || null, x.id).run();
             // le contrat lié (non signé) suit le devis en direct
             await DB.prepare(`UPDATE contracts SET items=?, total=?, client_name=?, event_date=?, venue=? WHERE quote_id=? AND signed_at IS NULL`)
               .bind(JSON.stringify(items), total, String(f.client_name).trim().slice(0, 120), f.event_date || null, String(f.venue || "").slice(0, 120) || null, x.id).run();
