@@ -239,10 +239,10 @@ async function ensureDb(env) {
   for (const col of ["address TEXT", "phone TEXT", "duree TEXT", "start_t TEXT", "end_t TEXT", "acompte_pct INTEGER DEFAULT 20", "balance_due TEXT", "signed_key TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE contracts ADD COLUMN ${col}`).run(); } catch { }
   }
-  for (const col of ["phone TEXT", "email2 TEXT", "phone2 TEXT", "invited INTEGER DEFAULT 0", "invite_token TEXT", "first_name TEXT", "last_name TEXT"]) {
+  for (const col of ["phone TEXT", "email2 TEXT", "phone2 TEXT", "invited INTEGER DEFAULT 0", "invite_token TEXT", "first_name TEXT", "last_name TEXT", "first2 TEXT", "last2 TEXT", "address TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE users ADD COLUMN ${col}`).run(); } catch { }
   }
-  for (const col of ["client_email2 TEXT", "client_phone2 TEXT", "token TEXT", "signed_name TEXT", "signed_at TEXT", "signed_key TEXT", "remise REAL DEFAULT 0"]) {
+  for (const col of ["client_email2 TEXT", "client_phone2 TEXT", "token TEXT", "signed_name TEXT", "signed_at TEXT", "signed_key TEXT", "remise REAL DEFAULT 0", "first1 TEXT", "name1 TEXT", "first2 TEXT", "name2 TEXT"]) {
     try { await env.DB.prepare(`ALTER TABLE quotes ADD COLUMN ${col}`).run(); } catch { }
   }
   try { await env.DB.prepare(`ALTER TABLE events ADD COLUMN facture_demandee TEXT`).run(); } catch { }
@@ -1251,13 +1251,14 @@ async function adminHome() {
 }
 
 async function adminUsers(msg, invUser) {
-  const users = await DB.prepare(`SELECT u.id, u.email, u.email2, u.phone, u.phone2, u.role, u.name, u.event_id, u.invited, u.invite_token, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
+  const users = await DB.prepare(`SELECT u.id, u.email, u.email2, u.phone, u.phone2, u.role, u.name, u.event_id, u.invited, u.invite_token, u.first_name, u.last_name, u.first2, u.last2, u.address, e.couple FROM users u LEFT JOIN events e ON e.id = u.event_id ORDER BY CASE u.role WHEN 'admin' THEN 0 ELSE 1 END, u.email`).all();
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC LIMIT 100`).all()).results;
   const attSel = (cur) => `<select name="event_id" style="width:auto;padding:.2rem .4rem;font-size:.8rem"><option value="">— aucun dossier —</option>${events.map(ev2 => `<option value="${ev2.id}" ${String(ev2.id) === String(cur || "") ? "selected" : ""}>${esc(ev2.couple)}</option>`).join("")}</select>`;
   const rows = users.results.map(u => `
     <tr>
       <td><b>${esc(u.email)}</b>${u.name ? ` <span class="muted">(${esc(u.name)})</span>` : ""}${u.invited ? ` <span class="pill draft">invitation envoyée</span>` : ""}
         ${u.role === "client" ? `<form method="post" action="/admin/client/${u.id}/contact" style="display:flex;gap:.35rem;flex-wrap:wrap;margin-top:.4rem;align-items:center">
+          <input name="f1" placeholder="prénom 1" value="${esc(u.first_name || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem"><input name="n1" placeholder="nom 1" value="${esc(u.last_name || "")}" style="width:110px;padding:.25rem .45rem;font-size:.78rem"><input name="f2" placeholder="prénom 2" value="${esc(u.first2 || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem"><input name="n2" placeholder="nom 2" value="${esc(u.last2 || "")}" style="width:110px;padding:.25rem .45rem;font-size:.78rem"><input name="addr" placeholder="adresse" value="${esc(u.address || "")}" style="min-width:200px;flex:1;padding:.25rem .45rem;font-size:.78rem">
           <input name="email2" type="email" placeholder="2ᵉ e-mail (moitié)" value="${esc(u.email2 || "")}" style="width:auto;min-width:170px;padding:.25rem .45rem;font-size:.78rem">
           <input name="phone" placeholder="tél. 1" value="${esc(u.phone || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
           <input name="phone2" placeholder="tél. 2" value="${esc(u.phone2 || "")}" style="width:100px;padding:.25rem .45rem;font-size:.78rem">
@@ -1287,6 +1288,9 @@ async function adminUsers(msg, invUser) {
         <div><label>Prénom *</label><input name="first" required placeholder="Jeanne"></div>
         <div><label>Nom *</label><input name="last" required placeholder="Dupont"></div>
         <div><label>Dossier galerie</label>${attSel("")}</div>
+        <div><label>Prénom 2 (optionnel)</label><input name="first2" placeholder="Rémi"></div>
+        <div><label>Nom 2 (optionnel)</label><input name="last2" placeholder="Durand"></div>
+        <div><label>Adresse (optionnelle)</label><input name="adresse" placeholder="12 rue des Lilas, 62500"></div>
       </div>
       <p style="margin-top:.9rem"><button class="btn">Créer le profil</button></p>
     </form>
@@ -1380,8 +1384,13 @@ async function syncAgenda() {
     const st = ev.acompte > 0 ? "Validé, acompte reçu" : "Validé — acompte en attente";
     const ex = await DB.prepare(`SELECT id FROM agenda WHERE event_id=?`).bind(ev.id).first();
     if (ex) {
-      await DB.prepare(`UPDATE agenda SET adate=?, client=?, tarif=?, acompte=?, statut=? WHERE id=?`)
-        .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, st, ex.id).run();
+      if (estValide(ex)) {
+        await DB.prepare(`UPDATE agenda SET adate=?, client=?, tarif=?, acompte=? WHERE id=?`)
+          .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, ex.id).run();
+      } else {
+        await DB.prepare(`UPDATE agenda SET adate=?, client=?, tarif=?, acompte=?, statut=? WHERE id=?`)
+          .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, st, ex.id).run();
+      }
     } else {
       await DB.prepare(`INSERT INTO agenda (adate, client, tarif, acompte, statut, event_id, source) VALUES (?,?,?,?,?,?,'auto')`)
         .bind(ev.wedding_date, ev.couple, ev.totalq, ev.acompte || 0, st, ev.id).run();
@@ -1435,7 +1444,8 @@ async function adminCA(msg) {
       const h = Math.max(2, Math.round(a.ca / maxCa * bh));
       const y = top + bh - h;
       bars += `<rect x="${(cx - slot * .28).toFixed(1)}" y="${y}" width="${(slot * .56).toFixed(1)}" height="${h}" rx="4" fill="var(--acc,#c9a35c)"></rect>`;
-      bars += `<text x="${cx}" y="${y - 6}" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--ink,#241f1a)">${a.ca >= 1000 ? (a.ca / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " k€" : Math.round(a.ca) + " €"}</text>`;
+      const ly = y - 6 < top + 12 ? y + 14 : y - 6;
+      bars += `<text x="${cx}" y="${ly}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${ly === y - 6 ? "var(--ink,#241f1a)" : "#fffbe9"}">${a.ca >= 1000 ? (a.ca / 1000).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " k€" : Math.round(a.ca) + " €"}</text>`;
       const ny = top + bh - (a.n ? Math.max(4, a.n / maxN * bh) : 0);
       pts.push([cx, ny]);
       labels += `<text x="${cx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#8a7f70">${a.yy}</text>`;
@@ -2037,13 +2047,13 @@ async function adminQuotes(q) {
 async function adminQuoteForm(q, src) {
   const events = (await DB.prepare(`SELECT id, couple FROM events ORDER BY id DESC`).all()).results;
   const editId = src ? src.id : 0;
-  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "", address: "" };
+  let prefill = { items: [], client_name: "", client_email: "", client_phone: "", client_email2: "", client_phone2: "", event_date: "", venue: "", event_id: "", notes: "", remise: "", address: "", first1: "", name1: "", first2: "", name2: "" };
   let leadId = "";
   if (src) {
-    prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "", remise: +src.remise || "" };
+    prefill = { items: parseItems(src.items), client_name: src.client_name || "", client_email: src.client_email || "", client_phone: src.client_phone || "", client_email2: src.client_email2 || "", client_phone2: src.client_phone2 || "", event_date: src.event_date || "", venue: src.venue || "", event_id: src.event_id || "", notes: src.notes || "", remise: +src.remise || "", address: src.address || "", first1: src.first1 || "", name1: src.name1 || "", first2: src.first2 || "", name2: src.name2 || "" };
   } else if (q && q.get("copy")) {
     const cp = await DB.prepare(`SELECT * FROM quotes WHERE id=?`).bind(+q.get("copy")).first();
-    if (cp) prefill = { items: parseItems(cp.items), client_name: cp.client_name || "", address: cp.address || "", client_email: cp.client_email || "", client_phone: cp.client_phone || "", client_email2: cp.client_email2 || "", client_phone2: cp.client_phone2 || "", event_date: cp.event_date || "", venue: cp.venue || "", event_id: cp.event_id || "", notes: cp.notes || "", remise: +cp.remise || "" };
+    if (cp) prefill = { items: parseItems(cp.items), client_name: cp.client_name || "", address: cp.address || "", first1: cp.first1 || "", name1: cp.name1 || "", first2: cp.first2 || "", name2: cp.name2 || "", client_email: cp.client_email || "", client_phone: cp.client_phone || "", client_email2: cp.client_email2 || "", client_phone2: cp.client_phone2 || "", event_date: cp.event_date || "", venue: cp.venue || "", event_id: cp.event_id || "", notes: cp.notes || "", remise: +cp.remise || "" };
   }
   if (q && q.get("e")) prefill.event_id = q.get("e");
   if (!src && q && q.get("lead")) {
@@ -2056,6 +2066,10 @@ async function adminQuoteForm(q, src) {
       prefill.event_date = prefill.event_date || ld.ev_date || "";
       prefill.venue = prefill.venue || ld.place || "";
       prefill.address = prefill.address || ld.address || "";
+      prefill.first1 = prefill.first1 || ld.first1 || "";
+      prefill.name1 = prefill.name1 || ld.name1 || "";
+      prefill.first2 = prefill.first2 || ld.first2 || "";
+      prefill.name2 = prefill.name2 || ld.name2 || "";
       if (!prefill.notes && ld.msg) prefill.notes = "Demande du site : " + ld.msg;
     }
   }
@@ -2077,6 +2091,10 @@ async function adminQuoteForm(q, src) {
     <form method="post" action="${editId ? `/admin/devis/${editId}/edit` : "/admin/devis/new"}">
       <div class="row">
         <div><label>Nom des clients *</label><input name="client_name" required value="${esc(prefill.client_name)}" placeholder="Jeanne Dupont & Rémi Martin"></div>
+        <div><label>Prénom 1</label><input name="prenom1" value="${esc(prefill.first1 || "")}"></div>
+        <div><label>Nom 1</label><input name="nom1" value="${esc(prefill.name1 || "")}"></div>
+        <div><label>Prénom 2</label><input name="prenom2" value="${esc(prefill.first2 || "")}"></div>
+        <div><label>Nom 2</label><input name="nom2" value="${esc(prefill.name2 || "")}"></div>
         <div><label>1ᵉʳ e-mail</label><input name="client_email" type="email" value="${esc(prefill.client_email)}"></div>
         <div><label>2ᵉ e-mail</label><input name="client_email2" type="email" value="${esc(prefill.client_email2 || "")}"></div>
       </div>
@@ -2583,6 +2601,9 @@ async function adminEvent(id, q) {
         <div><label>Prénom</label><input name="first" placeholder="Jeanne"></div>
         <div><label>Nom</label><input name="last" placeholder="Dupont"></div>
         <div><label>Mot de passe provisoire (laisser vide = lien d'activation)</label><input name="pass" minlength="6" placeholder="vide = le client choisit lui-même"></div>
+        <div><label>Prénom 2 (optionnel)</label><input name="first2"></div>
+        <div><label>Nom 2 (optionnel)</label><input name="last2"></div>
+        <div><label>Adresse (optionnelle)</label><input name="adresse"></div>
       </div>
       <p style="margin-top:.9rem"><button class="btn">Créer le compte</button> <span class="muted">Sans mot de passe, un lien d'activation est généré : le client renseigne son e-mail et choisit son mot de passe. Le compte est rattaché à ce dossier — donc à cette galerie.</span></p>
     </form>
@@ -3535,15 +3556,19 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
         m = path.match(/^\/admin\/agenda\/(\d+)$/);
         if (m && isPost) {
           const f = await formFields();
+          const oldAg = await DB.prepare(`SELECT adate FROM agenda WHERE id=?`).bind(+m[1]).first();
           await DB.prepare(`UPDATE agenda SET adate=?, client=?, lieu=?, notes=?, tarif=?, acompte=?, borne=?, statut=?, declare=? WHERE id=?`)
             .bind(String(f.adate || "").trim() || null, String(f.client || "").slice(0, 80), String(f.lieu || "").slice(0, 80), String(f.notes || "").slice(0, 500),
               +f.tarif || 0, +f.acompte || 0, +f.borne || 0, String(f.statut || "").slice(0, 60), +f.declare || 0, +m[1]).run();
-          return redirect("/admin/ca");
+          const anBack = String(f.adate || "").trim().slice(0, 4) || String((oldAg && oldAg.adate) || "").slice(0, 4);
+          return redirect(anBack ? "/admin/ca/" + anBack : "/admin/ca");
         }
         m = path.match(/^\/admin\/agenda\/(\d+)\/delete$/);
         if (m && isPost) {
+          const delAg = await DB.prepare(`SELECT adate FROM agenda WHERE id=?`).bind(+m[1]).first();
           await DB.prepare(`DELETE FROM agenda WHERE id=?`).bind(+m[1]).run();
-          return redirect("/admin/ca");
+          const delAn = String((delAg && delAg.adate) || "").slice(0, 4);
+          return redirect(delAn ? "/admin/ca/" + delAn : "/admin/ca");
         }
         if (path === "/admin/users") {
           const np = url.searchParams.get("np");
@@ -3694,9 +3719,11 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
               await DB.prepare(`INSERT INTO users (email, pass_salt, pass_hash, role, event_id, name, first_name, last_name) VALUES (?,?,?,'client',?,?,?,?)`)
                 .bind(em, salt, await pbkdf2(f.pass, salt), evId, disp || null, fname || null, lname || null).run();
             } catch { return redirect(`${back}?err=email`); }
+            try { await DB.prepare(`UPDATE users SET first2=?, last2=?, address=? WHERE lower(email)=?`).bind(String(f.first2 || "").trim().slice(0, 60) || null, String(f.last2 || "").trim().slice(0, 60) || null, String(f.adresse || "").trim().slice(0, 200) || null, em).run(); } catch { }
             return redirect(back);
           }
           const inv = await inviteClient(em, disp, evId, null, fname, lname);
+          try { await DB.prepare(`UPDATE users SET first2=?, last2=?, address=? WHERE lower(email)=?`).bind(String(f.first2 || "").trim().slice(0, 60) || null, String(f.last2 || "").trim().slice(0, 60) || null, String(f.adresse || "").trim().slice(0, 200) || null, em).run(); } catch { }
           if (inv && inv.exists) return redirect(`${back}?err=email`);
           if (inv && inv.token) { const uu = await DB.prepare(`SELECT id FROM users WHERE email=? AND invited=1`).bind(em).first(); return redirect(`${back}?invite=${uu ? uu.id : ""}`); }
           return redirect(back);
@@ -3735,21 +3762,27 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
           const total = applyRemise(itemsTotal(items), remise);
           const em1 = String(f.client_email || "").toLowerCase().trim() || null;
           const em2 = String(f.client_email2 || "").toLowerCase().trim() || null;
+          const p1q = String(f.prenom1 || "").trim().slice(0, 60);
+          const n1q = String(f.nom1 || "").trim().slice(0, 60);
+          const p2q = String(f.prenom2 || "").trim().slice(0, 60);
+          const n2q = String(f.nom2 || "").trim().slice(0, 60);
+          const nomFinal = (p1q || p2q) ? ((p1q + " " + n1q + " & " + p2q + " " + n2q).replace(/\s+/g, " ").trim().slice(0, 120)) : String(f.client_name || "").trim().slice(0, 120);
           let evId = f.event_id ? +f.event_id : null;
           if (!evId && (em1 || em2)) {
             const owner = await DB.prepare(`SELECT event_id FROM users WHERE role='client' AND event_id IS NOT NULL AND (lower(email)=? OR lower(COALESCE(email2,''))=? OR lower(email)=? OR lower(COALESCE(email2,''))=?) LIMIT 1`)
               .bind(em1 || "§", em1 || "§", em2 || "§", em2 || "§").first();
             if (owner) evId = owner.event_id;
           }
-          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise, address) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .bind(evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise, String(f.address || "").slice(0, 200) || null).run();
+          const r = await DB.prepare(`INSERT INTO quotes (event_id, client_name, client_email, client_phone, client_email2, client_phone2, event_date, venue, items, total, status, notes, token, remise, address, first1, name1, first2, name2) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            .bind(evId, nomFinal, em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, f.save === "envoyé" ? "envoyé" : "brouillon", String(f.notes || "").slice(0, 1200) || null, rnd(12), remise, String(f.address || "").slice(0, 200) || null, p1q || null, n1q || null, p2q || null, n2q || null).run();
           const qid = r.meta.last_row_id;
           if (evId && f.save === "envoyé") await setStep(DB, evId, "devis", 1);
           if (f.lead) await DB.prepare(`UPDATE leads SET devis_id=?, status='devis' WHERE id=?`).bind(qid, +f.lead).run();
-          if (em1) await inviteClient(em1, f.client_name, evId, em2);
+          if (em1) await inviteClient(em1, nomFinal, evId, em2);
+          if (em1 && (p1q || p2q)) { try { await DB.prepare(`UPDATE users SET first_name=COALESCE(first_name,?), last_name=COALESCE(last_name,?), first2=COALESCE(first2,?), last2=COALESCE(last2,?), address=COALESCE(address,?) WHERE lower(email)=?`).bind(p1q || null, n1q || null, p2q || null, n2q || null, String(f.address || "").trim().slice(0, 200) || null, em1).run(); } catch { } }
           if (f.make_contrat) {
             const c = await DB.prepare(`INSERT INTO contracts (quote_id, event_id, client_name, client_email, phone, address, event_date, venue, acompte_pct, items, total, token) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .bind(qid, evId, String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, String(f.address || "").slice(0, 200) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 20, JSON.stringify(items), total, rnd(12)).run();
+              .bind(qid, evId, nomFinal, em1, String(f.client_phone || "").slice(0, 30) || null, String(f.address || "").slice(0, 200) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, 20, JSON.stringify(items), total, rnd(12)).run();
             await DB.prepare(`UPDATE quotes SET status='contrat' WHERE id=?`).bind(qid).run();
             return redirect(`/doc/c/${c.meta.last_row_id}`);
           }
@@ -3773,12 +3806,18 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
               if (owner) evId = owner.event_id;
             }
             const wasSigned = !!x.signed_at;
-            await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?, address=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
-              .bind(String(f.client_name).trim().slice(0, 120), em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, String(f.address || "").slice(0, 200) || null, x.id).run();
+            const p1q = String(f.prenom1 || "").trim().slice(0, 60);
+            const n1q = String(f.nom1 || "").trim().slice(0, 60);
+            const p2q = String(f.prenom2 || "").trim().slice(0, 60);
+            const n2q = String(f.nom2 || "").trim().slice(0, 60);
+            const nomFinal = (p1q || p2q) ? ((p1q + " " + n1q + " & " + p2q + " " + n2q).replace(/\s+/g, " ").trim().slice(0, 120)) : String(f.client_name || "").trim().slice(0, 120);
+            await DB.prepare(`UPDATE quotes SET client_name=?, client_email=?, client_phone=?, client_email2=?, client_phone2=?, event_date=?, venue=?, items=?, total=?, remise=?, notes=?, event_id=?, address=?, first1=?, name1=?, first2=?, name2=?${wasSigned ? `, status='envoyé', signed_name=NULL, signed_at=NULL` : ""} WHERE id=?`)
+              .bind(nomFinal, em1, String(f.client_phone || "").slice(0, 30) || null, em2, String(f.client_phone2 || "").slice(0, 30) || null, f.event_date || null, String(f.venue || "").slice(0, 120) || null, JSON.stringify(items), total, remise, String(f.notes || "").slice(0, 1200) || null, evId, String(f.address || "").slice(0, 200) || null, p1q || null, n1q || null, p2q || null, n2q || null, x.id).run();
             // le contrat lié (non signé) suit le devis en direct
             await DB.prepare(`UPDATE contracts SET items=?, total=?, client_name=?, event_date=?, venue=? WHERE quote_id=? AND signed_at IS NULL`)
-              .bind(JSON.stringify(items), total, String(f.client_name).trim().slice(0, 120), f.event_date || null, String(f.venue || "").slice(0, 120) || null, x.id).run();
-            if (em1) await inviteClient(em1, f.client_name, evId, em2);
+              .bind(JSON.stringify(items), total, nomFinal, f.event_date || null, String(f.venue || "").slice(0, 120) || null, x.id).run();
+            if (em1) await inviteClient(em1, nomFinal, evId, em2);
+            if (em1 && (p1q || p2q)) { try { await DB.prepare(`UPDATE users SET first_name=COALESCE(?, first_name), last_name=COALESCE(?, last_name), first2=COALESCE(?, first2), last2=COALESCE(?, last2), address=COALESCE(?, address) WHERE lower(email)=?`).bind(p1q || null, n1q || null, p2q || null, n2q || null, String(f.address || "").trim().slice(0, 200) || null, em1).run(); } catch { } }
             return redirect(`/doc/q/${x.id}`);
           }
           return html(await adminQuoteForm(null, x));
@@ -3862,8 +3901,8 @@ ${rlist.length ? rlist.map(r => `<tr><td><b>${esc(r.slot)}</b></td><td>${esc(r.c
           let e2 = String(f.email2 || "").toLowerCase().trim() || null;
           if (e2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e2)) e2 = null;
           if (e2) { const clash = await DB.prepare(`SELECT id FROM users WHERE (lower(email)=? OR lower(COALESCE(email2,''))=?) AND id<>?`).bind(e2, e2, +m[1]).first(); if (clash) e2 = null; }
-          await DB.prepare(`UPDATE users SET email2=?, phone=?, phone2=? WHERE id=? AND role='client'`)
-            .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, +m[1]).run();
+          await DB.prepare(`UPDATE users SET email2=?, phone=?, phone2=?, first_name=?, last_name=?, first2=?, last2=?, address=? WHERE id=? AND role='client'`)
+            .bind(e2, String(f.phone || "").slice(0, 30) || null, String(f.phone2 || "").slice(0, 30) || null, String(f.f1 || "").trim().slice(0, 60) || null, String(f.n1 || "").trim().slice(0, 60) || null, String(f.f2 || "").trim().slice(0, 60) || null, String(f.n2 || "").trim().slice(0, 60) || null, String(f.addr || "").trim().slice(0, 200) || null, +m[1]).run();
           return redirect("/admin/users");
         }
 
