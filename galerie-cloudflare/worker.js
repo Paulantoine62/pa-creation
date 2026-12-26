@@ -360,6 +360,10 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 .headright{display:inline-flex;gap:.7rem;align-items:center;flex-wrap:nowrap;justify-content:flex-end}
 header.top .headright .btn.small{padding:.4rem .62rem;font-size:.76rem;white-space:nowrap}
 @media (max-width:1180px){header.top .headright{gap:.4rem}header.top .headright .btn.small{padding:.34rem .5rem;font-size:.7rem}}
+header.top .headright{min-width:0}
+header.top .mn{display:flex;align-items:center;gap:.5rem;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0}
+header.top .mn::-webkit-scrollbar{display:none}
+header.top .mn>*{flex:0 0 auto}
 .mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
 .mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
 .mnav-drop{display:none}
