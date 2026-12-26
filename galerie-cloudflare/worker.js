@@ -351,7 +351,7 @@ function layout(title, body, opts = {}) {
 a{color:var(--acc2)}h1,h2,h3{font-family:Georgia,serif;margin:.2em 0 .5em}
 .wrap{max-width:1200px;margin:0 auto;padding:0 1rem}
 header.top{background:rgba(250,246,240,.95);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
-header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-wrap:nowrap}
+header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-wrap:wrap}
 @media (max-width:640px){header.top .wrap{gap:.55rem}.headright{min-width:0}.headright .btn.small{padding:.4rem .65rem;font-size:.72rem}.brand img{width:30px;height:30px}}
 .brand{display:flex;gap:.6rem;align-items:center;font-family:Georgia,serif;font-weight:700;font-size:1.1rem;color:var(--ink);text-decoration:none;white-space:nowrap}
 .brand img{width:36px;height:36px;border-radius:50%}
@@ -361,8 +361,7 @@ header.top .wrap{display:flex;align-items:center;gap:1rem;min-height:60px;flex-w
 header.top .headright .btn.small{padding:.4rem .62rem;font-size:.76rem;white-space:nowrap}
 @media (max-width:1180px){header.top .headright{gap:.4rem}header.top .headright .btn.small{padding:.34rem .5rem;font-size:.7rem}}
 header.top .headright{min-width:0}
-header.top .mn{display:flex;align-items:center;gap:.5rem;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0}
-header.top .mn::-webkit-scrollbar{display:none}
+header.top .mn{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;order:99;flex-basis:100%;justify-content:flex-start;padding:.05rem 0 .6rem;border-top:1px solid var(--line);margin-top:.15rem}
 header.top .mn>*{flex:0 0 auto}
 .mnav-toggle{display:none;background:none;border:0;padding:.55rem .4rem;cursor:pointer;flex:0 0 auto}
 .mnav-toggle span{display:block;width:24px;height:2.5px;background:var(--ink);margin:4.5px 0;border-radius:2px}
@@ -535,6 +534,40 @@ function toast(m){const t=document.getElementById('toast');t.textContent=m;t.cla
 async function post(url,data){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'fetch'},body:JSON.stringify(data)});const j=await r.json().catch(()=>({ok:r.ok}));if(!r.ok)throw new Error(j.error||'Erreur');return j}
 try{var _sk="sy:"+location.pathname+location.search;var _sv=sessionStorage.getItem(_sk);if(_sv!==null){sessionStorage.removeItem(_sk);var _pa=_sv.split(",");if(Date.now()-+_pa[0]<15000){addEventListener("load",function(){scrollTo(0,parseInt(_pa[1],10)||0);});}}document.addEventListener("submit",function(e){try{if(e.target&&e.target.tagName==="FORM")sessionStorage.setItem(_sk,Date.now()+","+scrollY);}catch(_){}});}catch(_){}
 document.addEventListener("DOMContentLoaded",function(){var best=null,bl=0;document.querySelectorAll("header.top a.btn").forEach(function(a){try{var p=new URL(a.href).pathname;if(location.pathname===p||location.pathname.indexOf(p+"/")===0){if(p.length>bl){best=a;bl=p.length;}}}catch(_){}});if(best){best.style.boxShadow="inset 0 -3px 0 var(--acc)";best.style.color="var(--acc2)";}});
+(function(){
+  var box=null, cur=null, tm=null;
+  function close(){ if(box) box.style.display="none"; }
+  function place(inp){
+    if(!box){ box=document.createElement("div"); box.style.cssText="position:fixed;z-index:40;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(38,34,30,.18);max-height:230px;overflow:auto;display:none"; document.body.appendChild(box);
+      box.addEventListener("mousedown",function(ev){ var it=ev.target.closest("[data-val]"); if(it&&cur){ cur.value=it.getAttribute("data-val"); close(); } ev.preventDefault(); }); }
+  }
+  document.addEventListener("input",function(e){
+    var el=e.target;
+    if(!el.getAttribute||el.getAttribute("data-addr")!=="1") return;
+    cur=el; var q=el.value.trim(); clearTimeout(tm);
+    if(q.length<3){ close(); return; }
+    tm=setTimeout(function(){
+      fetch("https://api-adresse.data.gouv.fr/search/?q="+encodeURIComponent(q)+"&limit=6&autocomplete=1")
+      .then(function(r){ return r.ok?r.json():{features:[]}; })
+      .then(function(j){
+        var f=(j&&j.features)||[];
+        if(!f.length){ close(); return; }
+        place(cur); box.replaceChildren();
+        f.slice(0,6).forEach(function(x){
+          var d=document.createElement("div");
+          d.textContent=x.properties.label; d.setAttribute("data-val",x.properties.label);
+          d.style.cssText="padding:.5rem .8rem;cursor:pointer;font-size:.9rem;border-bottom:1px solid var(--line)";
+          d.onmouseenter=function(){ d.style.background="#fbf4e4"; }; d.onmouseleave=function(){ d.style.background=""; };
+          box.appendChild(d);
+        });
+        var b=cur.getBoundingClientRect();
+        box.style.left=b.left+"px"; box.style.top=(b.bottom+2)+"px"; box.style.width=Math.max(b.width,260)+"px"; box.style.display="block";
+      }).catch(function(){});
+    },320);
+  });
+  document.addEventListener("click",function(e){ if(box&&e.target!==cur&&(!box.contains||!box.contains(e.target))) close(); },true);
+  document.addEventListener("submit",close);
+})();
 </script>
 </body></html>`;
 }
@@ -2114,8 +2147,8 @@ async function adminQuoteForm(q, src) {
       </div>
       <div class="row">
         <div><label>Date du mariage / prestation</label><input name="event_date" type="date" value="${esc(prefill.event_date)}"></div>
-        <div><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
-        <div><label>Adresse des clients</label><input name="address" value="${esc(prefill.address || "")}" placeholder="12 rue des Lilas, 62500 Saint-Omer"></div>
+        <div style="flex:1 1 100%"><label>Lieu</label><input name="venue" value="${esc(prefill.venue)}" placeholder="Château de Tilques"></div>
+        <div style="flex:1 1 100%"><label>Adresse des clients</label><input name="address" autocomplete="off" data-addr="1" value="${esc(prefill.address || "")}" placeholder="Commencez à taper : 12 rue des Lilas…"></div>
         <div><label>Supplément kilométrique (km au-delà des 50 km offerts)</label><input name="km" id="kmF" type="number" min="0" max="2000" step="1" value="${kmPre}" placeholder="0"></div>
         <div><label>Remise (%) (facultatif)</label><input name="remise" id="remF" type="number" min="0" max="90" step="1" value="${prefill.remise === "" ? "" : prefill.remise}" placeholder="0"></div>
       </div>
@@ -2275,7 +2308,7 @@ async function adminContratForm(devisId) {
         <div><label>Clients (noms) *</label><input name="client_name" required value="${esc(x.client_name || "")}"></div>
         <div><label>Téléphone</label><input name="phone" value="${esc(x.client_phone || "")}"></div>
       </div>
-      <label>Demeurants (adresse des clients)</label><input name="address" value="${esc(x.address || "")}" placeholder="12 rue des Lilas, 62500 Saint-Omer">
+      <label>Demeurants (adresse des clients)</label><input name="address" autocomplete="off" data-addr="1" value="${esc(x.address || "")}" placeholder="Commencez à taper : 12 rue des Lilas…">
       <div class="row">
         <div><label>Date du mariage</label><input name="event_date" type="date" value="${esc(x.event_date || "")}"></div>
         <div><label>Lieu / ville</label><input name="venue" value="${esc(x.venue || "")}"></div>
