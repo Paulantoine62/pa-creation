@@ -340,7 +340,7 @@ function layout(title, body, opts = {}) {
   const av = opts.avatar || (opts.nav === ADMIN_NAV ? `<span class="avatar avatar--logo" title="P.A. Création"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt=""></span>` : "");
   const logoutHtml = opts.logout ? `<form method="post" action="/logout" style="margin:0"><button class="btn ghost small" formmethod="post">Déconnexion</button></form>` : "";
   const isAdm = opts.nav === ADMIN_NAV;
-  const snavHtml = isAdm ? `<aside class="snav"><a class="brand snav-brand" href="/admin"><img src="${SITE_HOME}assets/img/logo-diaphragme.png" alt="">P.A. Création</a><nav class="snavlist">${opts.nav}</nav>${logoutHtml}</aside>` : "";
+  const snavHtml = isAdm ? `<aside class="snav"><nav class="snavlist">${opts.nav}</nav>${logoutHtml}</aside>` : "";
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>P.A. Création — ${esc(title)}</title>
 <meta property="og:site_name" content="P.A. Création">
@@ -365,7 +365,7 @@ header.top .headright .btn.small{padding:.4rem .62rem;font-size:.76rem;white-spa
 header.top .headright{min-width:0}
 header.top .mn{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;order:99;flex-basis:100%;justify-content:flex-start;padding:.05rem 0 .6rem;border-top:1px solid var(--line);margin-top:.15rem}
 header.top .mn>*{flex:0 0 auto}
-aside.snav{display:none;position:fixed;top:0;left:0;bottom:0;width:230px;background:#fffdf9;border-right:1px solid var(--line);padding:1.1rem .9rem;overflow-y:auto;z-index:25;flex-direction:column;gap:.4rem}
+aside.snav{display:none;position:fixed;top:0;left:0;bottom:0;width:230px;background:#fffdf9;border-right:1px solid var(--line);padding:1.05rem .9rem;overflow-y:auto;z-index:25;flex-direction:column;gap:.4rem}
 aside.snav .snavlist{display:flex;flex-direction:column;gap:.4rem}
 aside.snav a.btn{display:block;text-align:left;width:100%;text-transform:uppercase;letter-spacing:.09em;font-size:.72rem;padding:.52rem .7rem;border-radius:8px}
 aside.snav form{margin:.6rem 0 0}
