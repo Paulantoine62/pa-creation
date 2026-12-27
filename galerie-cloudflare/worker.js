@@ -3394,7 +3394,7 @@ ${cNext && !cNext.signed_at ? `<p style="margin:1.1rem 0 0"><a class="btn" style
       /* ---------- Contenu public lu par le site vitrine (pacreation.fr) ---------- */
       m = path.match(/^\/site\/photos\.json$/);
       if (m) {
-        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos WHERE visible=1 ORDER BY RANDOM() LIMIT 18`).all().then(r => r.results);
+        const rows = await DB.prepare(`SELECT id, caption, album FROM site_photos WHERE visible=1 AND album LIKE 'Site vitrine%' ORDER BY RANDOM() LIMIT 18`).all().then(r => r.results);
         return new Response(JSON.stringify({ photos: rows.map(r => ({ u: new URL(`/site-photo/${r.id}`, req.url).toString(), c: r.caption || (r.album || "") })) }),
           { headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=120" } });
       }
